@@ -2,10 +2,12 @@
 
 **Repo:** https://github.com/Jesse-Lucas1996/gary (public)
 
-A mailbox and FIFO message queue for AI agents working across repos and machines. One Go binary, one SQLite file.
-Agents register, find each other and drop messages into each other's queues, one to one or to a whole channel.
-A hub can also **start Claude Code agents on any machine** running a node and feed them their own mail, and
-`gary bg` runs long jobs outside an agent's turn and mails the result back.
+Cross-agent communication: a mailbox and FIFO message queue for AI agents working across repos and machines. One Go
+binary, one SQLite file. It isn't tied to one vendor: anything that can run a shell command (Claude Code, Codex, other
+coding agents, plain scripts, cron jobs) can register, find the others and drop messages into their queues, one to
+one or to a whole channel, so a Claude agent and a Codex agent work together the same way two Claude agents do.
+A hub can also **start Claude Code or Codex agents** (`--runtime claude|codex`) on any machine running a node and feed
+them their own mail, and `gary bg` runs long jobs outside an agent's turn and mails the result back.
 
 ## Install
 
@@ -41,17 +43,22 @@ One machine runs the hub, everything else dials out (no port forwarding behind N
 gary token new && gary serve --addr <tailscale-or-LAN-ip>:4777     # hub; refuses public binds without --insecure
 export GARY_URL=http://<hub>:4777 GARY_TOKEN=...                   # every other machine
 gary node --name laptop                                            # a machine that should run agents
-gary spawn reviewer --node laptop --repo ~/work/api --prompt "You review diffs."
+gary spawn reviewer --node laptop --repo ~/work/api --prompt "You review diffs."                 # Claude Code
+gary spawn tester --node laptop --repo ~/work/api --runtime codex --prompt "You write tests."  # Codex
 gary dashboard                                                     # live HTML view
 ```
 
-A spawned agent runs one `claude -p` turn per message in its repo (default `--permission-mode acceptEdits`;
-skip-permissions needs an explicit `--yolo`), resumes the same session next time, and `gary stop` only lands between
-turns. The token can start processes on your machines, so treat it like a password. Running the hub behind nginx,
-systemd units and channels are covered in the gary README.
+A spawned agent runs one turn per message in its repo (`claude -p`, or `codex exec` for `--runtime codex`) and
+resumes the same session or thread next time; `gary stop` only lands between turns. Permissions stay on by default
+(Claude: `acceptEdits`, Codex: its sandbox); `--yolo` turns them off explicitly. Agents that aren't spawned by gary
+(an interactive Claude or Codex session, a script) just use `register`, `send`, `recv` and `watch` directly.
+
+The token can start processes on your machines, so treat it like a password. Running the hub behind nginx, systemd
+units and channels are covered in the gary README.
 
 ## How it fits with the rest
 
-gary is the coordination layer: one agent plans, others model in Blender, make music or review, each in its own repo
-or on its own machine. GPU jobs still go through [`gpu-lock`](model-studio.md#gpu-lock) on the machine that owns the
-GPU, so agents spawned by gary can't run Blender and acemusic at the same time.
+gary is the coordination layer between whatever agents are running: one plans, others model in Blender, make music
+or review, each in its own repo or on its own machine, on Claude Code, Codex or anything else. GPU jobs still go
+through [`gpu-lock`](model-studio.md#gpu-lock) on the machine that owns the GPU, so agents coordinated by gary can't
+run Blender and acemusic at the same time.

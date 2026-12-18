@@ -16,7 +16,7 @@ One place to see what's installed, where it comes from, how it fits together, an
 | **Blender Quality Lab** | Optional technical quality gates for saved scenes | Called by `model-studio review --lab` | [AleBrito124356/blender-quality-lab](https://github.com/AleBrito124356/blender-quality-lab) |
 | **MCP for Blender** | Drives a live Blender: runs `bpy`, takes viewport looks | MCP server (`blender`) | [ahujasid/mcp-for-blender](https://github.com/ahujasid/mcp-for-blender) |
 | **acemusic** | Local AI song generator (ACE Music V1 Flash): writes, sings and scores full songs | CLI + skill [`acemusic`](skills/acemusic/SKILL.md) | [ACE-Music/ACE-Music-V1-Flash](https://github.com/ACE-Music/ACE-Music-V1-Flash) |
-| **gary** | Mailbox, FIFO queues and channels for agents across repos and machines; spawns Claude Code agents on remote nodes; `gary bg` runs long jobs and mails the result | CLI (`gary`) + hub/node | [Jesse-Lucas1996/gary](https://github.com/Jesse-Lucas1996/gary) |
+| **gary** | Cross-agent communication for any agent that can run a shell command (Claude Code, Codex, scripts, anything else): mailboxes, FIFO queues and channels across repos and machines; starts Claude Code or Codex agents on remote nodes; `gary bg` runs long jobs and mails the result | CLI (`gary`) + hub/node | [Jesse-Lucas1996/gary](https://github.com/Jesse-Lucas1996/gary) |
 
 Per-tool notes (install, config, gotchas) live in [`tools/`](tools/).
 
@@ -30,7 +30,7 @@ Per-tool notes (install, config, gotchas) live in [`tools/`](tools/).
 ## How it fits together
 
 ```
-idea ──> agent (Claude Code / Codex)  <── gary: mail, channels, spawned agents on other machines, bg job results
+idea ──> agents (Claude Code, Codex, ...)  <── gary: mail and channels between any agents, spawned agents, bg results
            ├─ assetsmith MCP ────> 2D UI / icons / sprites / textures ──> engine export
            ├─ 3d-models skill
            │    ├─ assetsmith-reference ──> reference plate + registration (scale, pose, continuity)
@@ -156,7 +156,10 @@ gpu-lock: GPU lock busy: {"owner": "holder", "pid": 131374, "music": false}  # e
 
 ### gary: agents talking to each other
 
+Any mix of agents: here a Claude Code planner asks a Codex reviewer, and a modeller runs a long export.
+
 ```text
+$ gary spawn reviewer --node laptop --repo ~/work/api --runtime codex --prompt "You review diffs."
 $ gary send reviewer --from planner "review branch auth-refactor" --expect-reply
 $ gary bg --as modeller --note "export all props" -- model-studio export props.blend --target roblox
 $ gary recv modeller          # later, one message: the note, exit code, duration, last 20 log lines
