@@ -31,5 +31,6 @@ Then in Blender enable the add-on and start the server from the sidebar.
 - Find shader nodes by `type`, never by name; read enum identifiers instead of hardcoding them.
 - Imported/generated models arrive at arbitrary scale: size them from `world_bounding_box`.
 - `generate_3d`, `generate_image`, `generate_video`, `render_cloud` cost credits: only when asked.
-- Shares the GPU with acemusic and Hunyuan3D-2: never run them at the same time.
+- Shares the GPU with acemusic: never run them at the same time (`bin/gpu-lock`, see [model-studio](model-studio.md)).
+- For original models, follow the [`3d-models`](../skills/3d-models/SKILL.md) skill; library imports and `generate_3d` only when the user asks.
 - Roblox export: glTF is +Z forward (rotate 180° about Y before export) and single-mesh assets need exactly one UV map.

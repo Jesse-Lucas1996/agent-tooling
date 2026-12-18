@@ -21,6 +21,24 @@ or "a low-poly dino egg" and gets cleaned, game-ready files plus a `manifest.jso
 Pass `style_file` / `style_notes` on every call for a game with its own style bible so assets match.
 Output goes to `$ASSETSMITH_OUT` (default `./out`). Always look at the preview images before using assets.
 
+## Modelling references (`assetsmith-reference`)
+
+Reference plates for original modelling, used by the [`3d-models`](../skills/3d-models/SKILL.md) skill. Full guide:
+`docs/references.md` in the assetsmith repo.
+
+```sh
+assetsmith-reference prompt brief.json                     # preview the compiled art direction
+assetsmith-reference generate brief.json --backend codex   # new plate (codex or claude backend)
+assetsmith-reference ingest brief.json art.png --registration reg.json   # bring in existing art, measured
+assetsmith-reference inspect art.png --mode turnaround --metres 1.8
+assetsmith-reference render model.blend --collection ASSET --clay        # calibrated views of a real model
+```
+
+The brief holds `name`, `mode` (turnaround, portrait, grip, construction, elevation, kit, street, atlas, material),
+`metres`, `prompt`, `style`, `continuity` and optional `reference_images` / `palette`. MCP equivalents:
+`generate_reference`, `inspect_reference`, `ingest_reference`. `render` runs Blender, so run it through
+`model-studio views` (which takes the GPU lock).
+
 ## Install
 
 ```bash

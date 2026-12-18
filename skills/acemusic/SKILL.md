@@ -27,6 +27,8 @@ The card has 16 GB (16,304 MiB). While the acemusic service runs it holds **abou
 
 Every acemusic command except `acemusic ps` (including `list`, `show`, `score` and `plan`) can start the service and grab that memory. Treat any acemusic command as "the GPU is now taken".
 
+If the `agent-tooling` repo is installed, run the whole music step under its shared GPU lock, which also performs the checks below and keeps Blender and engine jobs from starting meanwhile: `~/Work/agent-tooling/bin/gpu-lock run --music --owner acemusic -- sh -c 'acemusic run ...; acemusic service stop'` (exit 69 = a check failed, 75 = another GPU job holds the lock).
+
 ### 1. Check before you start the service
 
 ```bash
@@ -173,6 +175,7 @@ Four short, singable lines
 
 - A song only has a score if it was made with `--abc`. `acemusic show <id> --score` prints it, and `acemusic score <id> -o x.abc|x.musicxml|x.mid` exports it.
 - MIDI export needs `abc2midi` (Arch package `abcmidi`), which isn't installed yet. Without it, `.mid` export fails. Offer to install it.
+- **Covers need SheetSage2 too.** `acemusic run "$P" --cover <audio file or library song>` transcribes the source first, so without SheetSage2 it fails straight away (nothing queued). To make something "like" an existing track without it, measure the track instead (tempo from onset autocorrelation, key from chroma, energy per frequency band, onsets per second) and write those into the description and plan file.
 - A song made without `--abc` gets a score only through SheetSage2 transcription, which isn't installed. Installing it needs gated Hugging Face access to `m-a-p/SheetSage2` and `m-a-p/MERT-v2-FullSong`, and the weights are licensed for non-commercial use only (CC BY-NC 4.0). Set it up with `acemusic setup --sheetsage2`. Explain this before installing.
 
 ## Library commands

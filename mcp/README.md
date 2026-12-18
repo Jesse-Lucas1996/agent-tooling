@@ -15,4 +15,4 @@ Or copy the file to a project root as `.mcp.json` to scope them to that project.
 | `assetsmith` | [tools/assetsmith.md](../tools/assetsmith.md) |
 | `blender` | [tools/blender-mcp.md](../tools/blender-mcp.md) |
 
-acemusic and Hunyuan3D-2 are CLI/script tools driven through skills, not MCP servers.
+acemusic, model-studio and gpu-lock are CLI tools driven through skills, not MCP servers.

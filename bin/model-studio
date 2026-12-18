@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""Project-independent Blender model checks for agents. Every Blender job holds the shared GPU lock.
+
+  model-studio doctor
+  model-studio review SCENE.blend [--subject COLL] [--frame N] [--views 8] [--size 900] [--samples 12]
+                                  [--clay] [--lab auto|required|off] [-o DIR]
+  model-studio export SCENE.blend [-o OUT.glb] [--subject COLL] [--frame N]
+                                  [--target generic|roblox|unity|godot] [--max-triangles N]
+                                  [--max-mesh-triangles N] [--max-uv-sets N]
+  model-studio views SCENE.blend [assetsmith-reference render options...]
+
+Outputs go to ./build/review/<scene-stem>/ unless -o is given. The .blend is never saved.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+_loader = importlib.machinery.SourceFileLoader("gpu_lock", str(HERE / "gpu-lock"))
+_spec = importlib.util.spec_from_loader("gpu_lock", _loader)
+gpu = importlib.util.module_from_spec(_spec)
+_loader.exec_module(gpu)
+
+# Engine targets for export checks: (max triangles per mesh, max UV sets). 0 = unchecked.
+# Roblox: 20,000 triangles per MeshPart and a single UV map.
+TARGETS = {"generic": (0, 0), "roblox": (20000, 1), "unity": (0, 0), "godot": (0, 0)}
+
+
+def blender() -> str:
+    exe = os.environ.get("BLENDER") or shutil.which("blender")
+    if not exe:
+        raise RuntimeError("Blender not found; set BLENDER to its executable")
+    return exe
+
+
+def background(script: str, args, scene: Path) -> None:
+    argv = [blender(), "--background", "-noaudio", "--factory-startup", "--disable-autoexec",
+            "--threads", str(min(10, os.cpu_count() or 4)), str(scene),
+            "--python-exit-code", "1", "--python", str(HERE / "blender" / script), "--", *map(str, args)]
+    subprocess.run(argv, check=True, env={**os.environ, "ALSOFT_DRIVERS": "null", "SDL_AUDIODRIVER": "dummy"})
+
+
+def lab_module():
+    extra = os.environ.get("BLENDER_QUALITY_LAB")
+    if extra:
+        sys.path.insert(0, str(Path(extra) / "src"))
+    return importlib.util.find_spec("blender_quality") is not None
+
+
+def run_lab(scene: Path, out: Path, subject: str) -> bool:
+    from blender_quality import api  # optional: https://github.com/AleBrito124356/blender-quality-lab
+    if getattr(api, "API_VERSION", None) != 1:
+        raise RuntimeError("unsupported Blender Quality Lab API version")
+    data = api.check(str(scene), blender=blender(), output_dir=str(out), subject_collection=subject or None,
+                     preview=True, timeout=600)
+    print("Blender Quality Lab failed gates:", data.get("failed_gates"))
+    return data.get("all_gates_passed") is True
+
+
+def scene_path(p: Path) -> Path:
+    p = p.resolve()
+    if p.suffix != ".blend" or not p.is_file():
+        raise ValueError(f"not an existing .blend file: {p}")
+    return p
+
+
+def review(a) -> int:
+    scene = scene_path(a.scene)
+    out = (a.output or Path("build/review") / scene.stem).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    with gpu.hold("model-studio review"):
+        background("review.py", [out, a.subject or "", a.frame, a.views, a.size, a.samples, int(a.clay)], scene)
+        rep = json.loads((out / "inspection.json").read_text())
+        rep["sha256"] = hashlib.sha256(scene.read_bytes()).hexdigest()
+        rep["lab"] = "off"
+        if a.lab != "off":
+            rep["lab"] = "unavailable"
+            if lab_module():
+                rep["lab"] = "pass" if run_lab(scene, out / "lab", a.subject or "") else "fail"
+    blocking = list(rep["errors"])
+    if rep["lab"] == "fail" or (a.lab == "required" and rep["lab"] != "pass"):
+        blocking.append(f"Blender Quality Lab: {rep['lab']} (see {out / 'lab'})")
+    renders = sorted(p.name for p in out.glob("angle-*.png"))
+    lines = [f"# {scene.stem} review", "", f"Source `{scene}` (sha256 {rep['sha256'][:12]}), subject `{rep['subject']}`, frame {rep['frame']}.",
+             f"{rep['triangles']:,} triangles in {len(rep['objects'])} objects; dimensions (m) "
+             + (" x ".join(f"{d:.3f}" for d in rep.get("dimensions_m", [])) or "n/a") + f". Quality Lab: {rep['lab']}.",
+             "", "## Blocking", "", *(f"- {s}" for s in blocking or ["None."]),
+             "", "## Warnings", "", *(f"- {s}" for s in rep["warnings"] or ["None."]),
+             "", "## Renders (look at every one before calling the model done)", "", *(f"- {r}" for r in renders or ["none"])]
+    rep["blocking"] = blocking
+    (out / "report.json").write_text(json.dumps(rep, indent=2, ensure_ascii=False) + "\n")
+    (out / "report.md").write_text("\n".join(lines) + "\n")
+    print(f"{out}/report.md  {len(blocking)} blocking, {len(rep['warnings'])} warnings, {len(renders)} renders, lab {rep['lab']}")
+    return 1 if blocking else 0
+
+
+def export(a) -> int:
+    scene = scene_path(a.scene)
+    out = (a.output or Path("build/review") / scene.stem / f"{scene.stem}.glb").resolve()
+    if out.suffix != ".glb":
+        raise ValueError("export path must end in .glb")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    mesh_tris, uvs = TARGETS[a.target]
+    mesh_tris = a.max_mesh_triangles if a.max_mesh_triangles is not None else mesh_tris
+    tris = a.max_triangles or 0
+    uvs = a.max_uv_sets if a.max_uv_sets is not None else uvs
+    with gpu.hold("model-studio export"):
+        background("export.py", [out, a.subject or "", a.frame, tris, mesh_tris, uvs], scene)
+    print(out)
+    return 0
+
+
+def views(a, rest) -> int:
+    exe = shutil.which("assetsmith-reference") or str(Path.home() / "Work/assetsmith/.venv/bin/assetsmith-reference")
+    if not Path(exe).exists():
+        raise RuntimeError("assetsmith-reference not found; install assetsmith (see tools/assetsmith.md)")
+    with gpu.hold("model-studio views"):
+        return subprocess.run([exe, "render", str(scene_path(a.scene)), *rest]).returncode
+
+
+def doctor() -> int:
+    exe = os.environ.get("BLENDER") or shutil.which("blender")
+    version = subprocess.run([exe, "--version"], capture_output=True, text=True).stdout.splitlines()[0] if exe else None
+    ref = shutil.which("assetsmith-reference") or str(Path.home() / "Work/assetsmith/.venv/bin/assetsmith-reference")
+    print(json.dumps({"blender": exe, "blender_version": version,
+                      "assetsmith_reference": ref if Path(ref).exists() else None,
+                      "blender_quality_lab": lab_module(), "acemusic": shutil.which("acemusic"),
+                      "gpu": gpu.inspect()}, indent=2))
+    return 0
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="model-studio", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="action", required=True)
+    sub.add_parser("doctor")
+    r = sub.add_parser("review")
+    r.add_argument("scene", type=Path)
+    r.add_argument("-o", "--output", type=Path)
+    r.add_argument("--subject", help="collection holding only the asset (default: ASSET, else the scene)")
+    r.add_argument("--frame", type=int, default=1)
+    r.add_argument("--views", type=int, choices=(0, 1, 4, 8, 12), default=8)
+    r.add_argument("--size", type=int, default=900)
+    r.add_argument("--samples", type=int, default=12)
+    r.add_argument("--clay", action="store_true", help="grey material override to judge form without textures")
+    r.add_argument("--lab", choices=("auto", "required", "off"), default="auto")
+    e = sub.add_parser("export")
+    e.add_argument("scene", type=Path)
+    e.add_argument("-o", "--output", type=Path)
+    e.add_argument("--subject")
+    e.add_argument("--frame", type=int, default=1)
+    e.add_argument("--target", choices=sorted(TARGETS), default="generic")
+    e.add_argument("--max-triangles", type=int, help="budget for the whole file")
+    e.add_argument("--max-mesh-triangles", type=int, help="limit per mesh (overrides the target)")
+    e.add_argument("--max-uv-sets", type=int)
+    v = sub.add_parser("views", help="calibrated front/side/back plate via assetsmith-reference render")
+    v.add_argument("scene", type=Path)
+    a, rest = p.parse_known_args(argv)
+    if rest and a.action != "views":
+        p.error("unrecognised arguments: " + " ".join(rest))
+    try:
+        if a.action == "doctor":
+            return doctor()
+        if a.action == "review":
+            return review(a)
+        if a.action == "export":
+            return export(a)
+        return views(a, rest)
+    except BlockingIOError as exc:
+        print(f"model-studio: {exc}", file=sys.stderr)
+        return gpu.EXIT_BUSY
+    except gpu.Unsafe as exc:
+        print(f"model-studio: {exc}", file=sys.stderr)
+        return gpu.EXIT_UNSAFE
+    except subprocess.CalledProcessError as exc:
+        script = next((Path(x).name for x in exc.cmd if str(x).endswith(".py")), "Blender job")
+        print(f"model-studio: {script} failed; the reason is the Python error printed above (the .blend was not changed)",
+              file=sys.stderr)
+        return 2
+    except (RuntimeError, ValueError, OSError) as exc:
+        print(f"model-studio: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

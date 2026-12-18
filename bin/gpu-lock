@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""One GPU owner at a time, shared by every project on this machine.
+
+Blender jobs, engine captures and acemusic all take the same lock, so a modelling
+job can't start while the music service holds ~14.5 GB of VRAM, and music can't
+start while Blender or a game is open.
+
+  gpu-lock doctor                          GPU state as JSON (no lock taken)
+  gpu-lock run --owner blender -- CMD...   run CMD holding the lock (draw checks)
+  gpu-lock run --music --owner acemusic -- CMD...
+                                           run CMD holding the lock (music checks)
+
+Exit status: CMD's own status, 75 if the lock is busy, 69 if a GPU check fails.
+Lock file: $AGENT_GPU_LOCK, default ~/.local/state/agent-tooling/gpu.lock.
+Thresholds: AGENT_GPU_DRAW_MAX_MIB (11000), AGENT_GPU_MUSIC_MAX_MIB (1536).
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+LOCK = Path(os.environ.get("AGENT_GPU_LOCK", Path.home() / ".local/state/agent-tooling/gpu.lock"))
+DRAW_MAX = int(os.environ.get("AGENT_GPU_DRAW_MAX_MIB", 11000))
+MUSIC_MAX = int(os.environ.get("AGENT_GPU_MUSIC_MAX_MIB", 1536))
+MUSIC_PROCS = ("acemusic", "vllm", "ace_step", "ace-step")
+GPU_APPS = ("blender", "cemu", "lichii", "eden", "ollama", "steam", "wine64")
+EXIT_BUSY, EXIT_UNSAFE = 75, 69
+
+
+class Unsafe(RuntimeError):
+    pass
+
+
+def _int(path: Path):
+    try:
+        return int(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _card():
+    """The discrete GPU: the DRM device with the most VRAM (AGENT_GPU_DEVICE overrides)."""
+    if os.environ.get("AGENT_GPU_DEVICE"):
+        return Path(os.environ["AGENT_GPU_DEVICE"])
+    cards = [(_int(p) or 0, p.parent) for p in Path("/sys/class/drm").glob("card*/device/mem_info_vram_total")]
+    return max(cards)[1] if cards else None
+
+
+def _procs():
+    me = os.getpid()
+    for p in Path("/proc").glob("[0-9]*"):
+        if int(p.name) in (me, os.getppid()):
+            continue
+        try:
+            yield (p / "comm").read_text().strip().lower()
+        except OSError:
+            continue
+
+
+def inspect() -> dict:
+    card = _card()
+    used = _int(card / "mem_info_vram_used") if card else None
+    total = _int(card / "mem_info_vram_total") if card else None
+    temp = next((_int(t) for t in sorted(card.glob("hwmon/hwmon*/temp2_input"))), None) if card else None
+    procs = set(_procs())
+    holder = None
+    try:
+        holder = json.loads(LOCK.read_text() or "null")
+    except (OSError, ValueError):
+        pass
+    return {
+        "device": str(card) if card else None,
+        "vram_used_mib": None if used is None else used // 1048576,
+        "vram_total_mib": None if total is None else total // 1048576,
+        "junction_c": None if temp is None else temp / 1000,
+        "music": sorted(p for p in procs if any(s in p for s in MUSIC_PROCS)),
+        "gpu_apps": sorted(p for p in procs if p.startswith(GPU_APPS)),
+        "last_holder": holder,
+        "lock_file": str(LOCK),
+    }
+
+
+def check_draw(s: dict) -> None:
+    if s["music"]:
+        raise Unsafe("Music generation is running (%s). Run `acemusic service stop` first." % ", ".join(s["music"]))
+    if s["vram_used_mib"] is not None and s["vram_used_mib"] > DRAW_MAX:
+        raise Unsafe(f"{s['vram_used_mib']} MiB VRAM in use (limit {DRAW_MAX}). Find what holds it before opening Blender.")
+
+
+def check_music(s: dict) -> None:
+    if s["gpu_apps"]:
+        raise Unsafe("Save and close GPU applications before making music: " + ", ".join(s["gpu_apps"]))
+    if s["vram_used_mib"] is None or s["junction_c"] is None:
+        raise Unsafe("Cannot read GPU VRAM or temperature; refusing to start music.")
+    if s["junction_c"] > 90:
+        raise Unsafe(f"GPU junction at {s['junction_c']:.0f} C; wait until it is below 90 C.")
+    if s["vram_used_mib"] >= MUSIC_MAX and not s["music"]:
+        raise Unsafe(f"{s['vram_used_mib']} MiB VRAM in use; music needs a GPU below {MUSIC_MAX} MiB.")
+
+
+@contextlib.contextmanager
+def hold(owner: str, music: bool = False):
+    import fcntl
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with LOCK.open("a+") as fd:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fd.seek(0)
+            raise BlockingIOError("GPU lock busy: " + (fd.read().strip() or "unknown holder")) from None
+        (check_music if music else check_draw)(inspect())
+        fd.seek(0)
+        fd.truncate()
+        fd.write(json.dumps({"owner": owner, "pid": os.getpid(), "music": music}))
+        fd.flush()
+        yield
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="gpu-lock", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="action", required=True)
+    sub.add_parser("doctor")
+    r = sub.add_parser("run")
+    r.add_argument("--owner", default="job")
+    r.add_argument("--music", action="store_true", help="apply the music checks instead of the draw checks")
+    r.add_argument("cmd", nargs=argparse.REMAINDER)
+    a = p.parse_args(argv)
+    if a.action == "doctor":
+        print(json.dumps(inspect(), indent=2))
+        return 0
+    cmd = a.cmd[1:] if a.cmd[:1] == ["--"] else a.cmd
+    if not cmd:
+        p.error("give a command after --")
+    try:
+        with hold(a.owner, a.music):
+            return subprocess.run(cmd).returncode
+    except BlockingIOError as e:
+        print(f"gpu-lock: {e}", file=sys.stderr)
+        return EXIT_BUSY
+    except Unsafe as e:
+        print(f"gpu-lock: {e}", file=sys.stderr)
+        return EXIT_UNSAFE
+
+
+if __name__ == "__main__":
+    sys.exit(main())
