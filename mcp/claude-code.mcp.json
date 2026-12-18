@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "assetsmith": {
+      "type": "stdio",
+      "command": "${HOME}/Work/assetsmith/.venv/bin/assetsmith-mcp",
+      "args": []
+    },
+    "blender": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["mcp-for-blender"]
+    }
+  }
+}
