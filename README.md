@@ -186,7 +186,7 @@ crescendos, stripped back to voice and music box at the end. Made from a single 
 ```bash
 git clone https://github.com/Jesse-Lucas1996/agent-tooling ~/Work/agent-tooling
 cd ~/Work/agent-tooling
-./install.sh                         # symlinks skills/* into ~/.claude/skills (backs up anything it replaces)
+./install.sh                         # symlinks skills/* into ~/.claude/skills (moves anything it replaces to ~/.claude/skills-backups)
 export PATH="$HOME/Work/agent-tooling/bin:$PATH"
 ```
 

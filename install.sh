@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Symlink every skill in ./skills that has a SKILL.md into ~/.claude/skills.
-# Anything already there (that isn't already our symlink) is moved aside to <name>.bak-<timestamp>.
+# Anything already there (that isn't already our symlink) is moved to ~/.claude/skills-backups/<name>-<timestamp>
+# (outside the skills folder, so Claude doesn't load the backup as a second copy of the skill).
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,7 +21,8 @@ for dir in "$repo"/skills/*/; do
     continue
   fi
   if [[ -e "$target" || -L "$target" ]]; then
-    backup="$target.bak-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "${CLAUDE_SKILLS_BACKUP_DIR:-$HOME/.claude/skills-backups}"
+    backup="${CLAUDE_SKILLS_BACKUP_DIR:-$HOME/.claude/skills-backups}/$name-$(date +%Y%m%d-%H%M%S)"
     mv "$target" "$backup"
     echo "backup $name -> $backup"
   fi
