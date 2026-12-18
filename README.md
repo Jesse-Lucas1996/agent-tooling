@@ -9,7 +9,7 @@ One place to see what's installed, where it comes from, how it fits together, an
 
 | Tool | What it does | Agent interface | Source |
 |---|---|---|---|
-| **assetsmith** | Game-ready 2D assets (UI kits, icons, sprites, textures), template GLB models, modelling reference plates and engine export (Roblox, Unity, Godot) | MCP server (`assetsmith`) + `assetsmith-reference` CLI | [Jesse-Lucas1996/assetsmith](https://github.com/Jesse-Lucas1996/assetsmith) (private) |
+| **assetsmith** | Modelling reference plates (turnarounds, portraits, kits, streets, atlases), game-ready 2D assets (UI kits, icons, sprites, textures), template GLB models and engine export (Roblox, Unity, Godot) | MCP server (`assetsmith`) + `assetsmith-reference` CLI | [Jesse-Lucas1996/assetsmith](https://github.com/Jesse-Lucas1996/assetsmith) (private) |
 | **model-studio** | Review, calibrated views and verified GLB export for any `.blend` | CLI in [`bin/`](bin/) + skill [`3d-models`](skills/3d-models/SKILL.md) | this repo |
 | **gpu-lock** | One GPU owner at a time across Blender, engine captures and acemusic | CLI in [`bin/`](bin/) | this repo |
 | **Blender Quality Lab** | Optional technical quality gates for saved scenes | Called by `model-studio review --lab` | [AleBrito124356/blender-quality-lab](https://github.com/AleBrito124356/blender-quality-lab) |
@@ -41,31 +41,66 @@ idea ──> agent (Claude Code / Codex)
 
 ## What it produces
 
-Everything below is real output from these tools, made for this README (no game art).
+Everything below is real output from these tools. The assetsmith examples are modelling references made for the
+souls-engine game; the model-studio examples use assetsmith's generic signal-lamp model.
 
-### assetsmith: 2D game assets
+### assetsmith: modelling references
 
-A UI kit goes from one generated sheet to cut-out, named, engine-ready parts:
+`assetsmith-reference` turns a JSON brief into a reference plate for modelling, then measures it (scale, pose,
+baseline and height agreement between views) so the modeller can trust it. One brief per mode:
 
-![assetsmith UI kit](docs/examples/assetsmith-ui-kit.jpg)
+**Turnaround** (front / profile / back of one character at true height):
 
-Icon sets keep their names and native resolution, and are exported at every size:
+![turnaround: dark fantasy keeper](docs/examples/assetsmith-allison-night.jpg)
 
-![assetsmith icon quality](docs/examples/assetsmith-icons-quality.jpg)
+![turnaround: commuter](docs/examples/assetsmith-commuter-02.jpg)
 
-### assetsmith: 3D models
+**Portrait** (face planes, hair and expression at three angles):
 
-Template models with generated textures, built by headless Blender into GLB (chest and dino egg turntables; the
-right-hand egg was made end to end through the MCP `generate_model` call in about a minute):
+![portrait head study](docs/examples/assetsmith-allison-night-face.jpg)
 
-![assetsmith models](docs/examples/assetsmith-models.jpg)
+**Kit** (a modular building set: the assembled building plus every repeatable module and prop):
 
-### 3d-models workflow: reference → review → export
+![modular building kit](docs/examples/assetsmith-girgaon-kit.jpg)
 
-`assetsmith-reference` renders a calibrated front / side / back plate of one model at a shared scale, the same layout
-an illustrated turnaround is checked against:
+**Street** (a navigable street with depth, lighting and activity):
 
-![reference plate](docs/examples/assetsmith-reference.jpg)
+![street study](docs/examples/assetsmith-street-02.jpg)
+
+**Atlas** (an illustrated city map guided by a supplied survey):
+
+<img src="docs/examples/assetsmith-mumbai-atlas.jpg" alt="illustrated city atlas" width="520">
+
+The brief behind the first turnaround (prompt shortened) and what registration measured:
+
+```json
+{
+  "name": "allison-chan-blackwater",
+  "mode": "turnaround",
+  "metres": 1.548,
+  "style": "realistic",
+  "size": [2560, 1440],
+  "reference_images": ["build/review/direction/material-standard.png", "art/references/allison-02/source.png"],
+  "prompt": "Original 3D model sheet, an in-engine asset for an atmospheric mature dark fantasy roleplaying game. ...",
+  "continuity": [
+    "Her left = right of frontal image. Vermilion barrettes and plush on that side.",
+    "Real-time 3D PBR quality, clearly readable game proportions. ...",
+    "No weapons, no floating parts, no large pauldrons, no other people. Feet aligned."
+  ]
+}
+```
+
+```text
+registration: baseline_spread_px 1, height_spread_px 0, errors []
+warnings: front/profile/back have less than 2.8% vertical clearance; confirm centre pose is a profile
+```
+
+### 3d-models workflow: review → export
+
+`model-studio views lamp.blend` renders a calibrated front / side / back plate of a real model at one scale (through
+`assetsmith-reference render`), the same layout as the turnarounds above, to lay beside the reference:
+
+![calibrated views of a model](docs/examples/model-studio-views.jpg)
 
 `model-studio review lamp.blend --views 8` renders an orbit around the subject and writes a report:
 
@@ -101,7 +136,6 @@ ValueError: Chimney has 1532 triangles; the target allows 1000 per mesh
 model-studio: export.py failed; the reason is the Python error printed above (the .blend was not changed)
 ```
 
-`model-studio views lamp.blend` produced the calibrated plate above through assetsmith.
 
 ### gpu-lock: one GPU owner
 
