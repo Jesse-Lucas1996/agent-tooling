@@ -1,21 +1,19 @@
 ---
 name: sfx
-description: Make sound effects on this PC with the local `sfx` command (MOSS-SoundEffect v2, a text-to-audio model running on the RX 9070). Use this whenever the user wants a sound effect, SFX, foley, UI sound, impact, hit, explosion, footstep, whoosh, pickup, coin, jump, button click, ambience, room tone, creature or machine sound, or a set of game sounds; wants variations of a sound; asks about MOSS-SoundEffect or MOSS-TTS sound effects; or wants sounds added to a game or a video. Also use it for any task that mixes sound effects with music (acemusic), Blender or a running game, because sound effects need the GPU to themselves. Not for songs or background music: that is the acemusic skill.
+description: Generate sound effects, combat foley, impacts, UI cues, ambience and WAV variations locally with MOSS-SoundEffect v2 on the RX 9070 using sfx. Use for game and video sound design, including projects that also need ACE Music or Blender. Coordinates exclusive GPU use. For songs and background scores, use acemusic.
 ---
 
 # sfx (MOSS-SoundEffect v2, local)
 
-`sfx` (in `~/Work/agent-tooling/bin/`) runs [MOSS-SoundEffect v2](https://github.com/OpenMOSS/MOSS-TTS/tree/main/moss_soundeffect_v2)
+`sfx` (in `~/Work/agent-tooling/bin/`, use that full path if it is absent from PATH) runs [MOSS-SoundEffect v2](https://github.com/OpenMOSS/MOSS-TTS/tree/main/moss_soundeffect_v2)
 (DiT + flow matching, Qwen3 text encoder, DAC VAE) from the install in `~/Work/moss-soundeffect` (`.venv/` with ROCm
 PyTorch, `weights/`, about 11 GB). There is no resident service: each `sfx` run loads the model, makes everything it
 was asked for, writes the files and exits, which frees the VRAM.
 
-- One sound is at most **30 s**. Output is 48 kHz stereo 16-bit WAV.
-- Loading the model is the slow part (the weights are about 11 GB in bfloat16), and each sound costs the same
-  whatever its length, because the model always computes a 30 s latent and crops it. Timings and peak VRAM on this
-  machine aren't measured yet: every run records them in `sfx.json` (`load_seconds`, `generation_seconds`,
-  `peak_vram_gib`); after the first real run, write the numbers here and in `tools/moss-soundeffect.md`.
-- So batch: put every sound a task needs, with its variations, in **one** run.
+- One sound is at most **30 s**. The tested weights produced **48 kHz mono, 16-bit PCM WAV**.
+- On this RX 9070, use **`--desktop`** to limit memory pressure while working. It restricts only the worker. It still needs the GPU lock and a clear preflight. The unmodified all-GPU path ran out of memory decoding the first 1.4 s effect. Even a short request processes a 30 s latent.
+- The first six-sound batch used `--desktop --safe-attention`, 100 steps and CFG 4. Its `sfx.json` recorded **20.6 s** to load, then **84.9, 82.6, 82.6, 82.4, 84.7 and 84.3 s** per take. Peak PyTorch allocation was **11.49 GiB**. Device usage, including the desktop and cached memory, peaked higher. See [measurements and seeds](../../tools/moss-soundeffect.md#performance-on-this-machine-rx-9070-16-gb).
+- Batch every sound and variation for one task so the model only loads once.
 - The Steam client, Blender, games and emulators count as GPU apps: close them first (see below).
 
 ## GPU safety: every time
@@ -33,6 +31,8 @@ running game, an emulator, ollama or the acemusic service. `sfx` takes the share
 
 `sfx doctor` (or `gpu-lock doctor`) shows the install and the GPU state without taking the lock.
 
+Desktop mode moves the waveform decoder to four lower-priority CPU threads at most, decodes only the requested interval in overlapping windows and retains GPU denoising. It sets an 80% PyTorch allocator limit and, unless a CU mask already exists, uses 40 of the 56 compute units on this PC. There are no global driver changes. Desktop mode can trade throughput for responsiveness. Avoid unrelated GPU work while it runs.
+
 If a run fails with a GPU fault or a hang on the first sound, try `--safe-attention` once (the RDNA4 card has faulted
 inside fused attention kernels before); report the error rather than retrying blindly.
 
@@ -43,8 +43,8 @@ game. Don't play-test a WebGL or native game while sfx is running. Playing finis
 ## Making sounds
 
 ```bash
-sfx "a heavy wooden crate smashes on stone, splinters scatter" --seconds 2 -n 3 -o sfx/crate
-sfx --batch sounds.json -o sfx/game        # many sounds, one model load
+sfx --desktop "a heavy wooden crate smashes on stone, splinters scatter" --seconds 2 -n 3 -o sfx/crate
+sfx --desktop --batch sounds.json -o sfx/game        # many sounds, one model load
 ```
 
 `sounds.json` is a list; every field but `prompt` is optional and falls back to the command-line value:
@@ -66,7 +66,8 @@ sfx --batch sounds.json -o sfx/game        # many sounds, one model load
 | `--cfg-scale` | 4.0 | Higher follows the prompt more literally |
 | `--no-trim` | off | By default near-silent head and tail are trimmed (20 ms kept, 5 ms fades) |
 | `--peak-db` | -1 | Peak-normalise each file |
-| `--safe-attention` | off | Plain PyTorch attention; use if the GPU faults during a run |
+| `--desktop` | off | Bound GPU allocation and decode on CPU. Use on this 16 GB workstation. |
+| `--safe-attention` | off | Plain PyTorch attention for a retry after a fault or hang. This can substantially increase runtime. |
 
 Each run writes `<name>-<seed>.wav` and `sfx.json` (prompt, seed, steps, lengths, timings, peak VRAM) in the output
 folder. The prompt also gets " duration: Xs" appended by the model, which is expected.
@@ -96,7 +97,6 @@ The model was trained on English and Chinese captions describing the sound itsel
 
 ## Reporting back
 
-Give the folder, each file with its length, and the prompt and seed. Offer to play them: run
-`setsid mpv --no-video --really-quiet FILE >/dev/null 2>&1 &` and stop with `pkill -x mpv`. You can't hear audio,
+Give the folder, each file with its length, and the prompt and seed. Offer to play them with `mpv --no-video --really-quiet FILE`. To loop a preview for 30 seconds, use `mpv --no-video --loop-file=inf --really-quiet FILE` under a 30-second timeout. Stop only the preview you started. You can't hear audio,
 so don't claim how a sound sounds; say what was asked for and let the user judge. Say that the GPU is free again
 (sfx exits by itself).
