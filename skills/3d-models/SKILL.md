@@ -1,6 +1,6 @@
 ---
 name: 3d-models
-description: Build original 3D models in Blender for any game or project, from an AssetSmith reference plate to a verified GLB checked in the engine. Use whenever the user wants a character, creature, prop, vehicle, building, set or kit modelled, rigged, reviewed, fixed or exported; asks for turnarounds, reference sheets, model reviews, GLB export or engine import checks; or mixes Blender work with music generation (shared GPU lock). Covers the reference brief, authoring editable Blender sources, visual review at every modelling stage, technical review with the optional Blender Quality Lab, export checks and engine verification.
+description: Build original 3D models in Blender for any game or project, from an AssetSmith reference plate to a verified GLB checked in the engine. Use whenever the user wants a character, creature, prop, vehicle, building, set or kit modelled, rigged, reviewed, fixed or exported; asks for turnarounds, reference sheets, model reviews, GLB export or engine import checks; or mixes Blender work with music or sound-effect generation (shared GPU lock). Covers the reference brief, authoring editable Blender sources, visual review at every modelling stage, technical review with the optional Blender Quality Lab, export checks and engine verification.
 ---
 
 # 3D models: AssetSmith reference → original Blender geometry → verified GLB
@@ -13,7 +13,8 @@ Tools (from the `agent-tooling` repo, `~/Work/agent-tooling`; set `AGENT_TOOLING
 | `bin/model-studio review FILE.blend --subject COLL` | Technical inspection + orbit renders, report in `build/review/<stem>/` |
 | `bin/model-studio views FILE.blend --collection COLL` | Calibrated front/side/back plate at one scale (AssetSmith projection) |
 | `bin/model-studio export FILE.blend --subject COLL --target roblox` | GLB with verified structure, attributes and engine limits |
-| `bin/gpu-lock run [--music] --owner NAME -- CMD` | Run anything under the one shared GPU lock |
+| `bin/gpu-lock run [--exclusive] --owner NAME -- CMD` | Run anything under the one shared GPU lock |
+| `bin/sfx "prompt" ...` | Sound effects (own skill: `sfx`); takes the lock in exclusive mode |
 | `assetsmith-reference prompt/generate/ingest/inspect BRIEF` | Reference plates (AssetSmith, `docs/references.md`) |
 
 None of these save or change the `.blend` they read.
@@ -70,11 +71,12 @@ Review each stage yourself before the next. Render the same views each time and 
 
 ## GPU: one owner at a time
 
-The machine has one GPU. acemusic holds most of it while its service is up, and Blender, engine captures and games need it too. Every Blender job in `model-studio` takes the shared lock automatically; wrap other GPU work yourself:
+The machine has one GPU. acemusic holds most of it while its service is up, an `sfx` sound-effect run holds most of it until it exits, and Blender, engine captures and games need it too. Every Blender job in `model-studio` takes the shared lock automatically; wrap other GPU work yourself:
 
 ```bash
 bin/gpu-lock run --owner capture -- ./my-engine --screenshot ...
-bin/gpu-lock run --music --owner acemusic -- sh -c 'acemusic run ...; acemusic service stop'
+bin/gpu-lock run --exclusive --owner acemusic -- sh -c 'acemusic run ...; acemusic service stop'
+bin/sfx --batch sounds.json -o sfx/          # takes the lock in exclusive mode by itself
 ```
 
-Draw jobs refuse to start while music is running, and music refuses while Blender or a game is open, VRAM is already in use, or the GPU is hot. Exit 75 means the lock is busy (wait or ask), 69 means the GPU check failed (read the message; never close the user's apps yourself). Finish all Blender work and captures, have the user save and close Blender, then make the music in one go (see the acemusic skill), stop its service, and only then go back to Blender.
+Draw jobs refuse to start while music or sound effects are being made, and music and sound effects refuse while Blender or a game is open, VRAM is already in use, or the GPU is hot. Exit 75 means the lock is busy (wait or ask), 69 means the GPU check failed (read the message; never close the user's apps yourself). Finish all Blender work and captures, have the user save and close Blender, then make the sound effects (sfx skill) and the music (acemusic skill) as separate steps, stop the music service, and only then go back to Blender.

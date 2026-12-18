@@ -34,7 +34,7 @@ above it), 69 GPU check failed, 75 GPU lock busy.
 ```bash
 gpu-lock doctor                                   # VRAM, junction temp, music and GPU apps, last lock holder
 gpu-lock run --owner capture -- ./engine --shot   # draw job: refuses while music generation runs
-gpu-lock run --music --owner acemusic -- sh -c 'acemusic run ...; acemusic service stop'
+gpu-lock run --exclusive --owner acemusic -- sh -c 'acemusic run ...; acemusic service stop'
                                                   # music: refuses while Blender/games are open,
                                                   # VRAM >= 1.5 GiB in use, or junction > 90 C
 ```

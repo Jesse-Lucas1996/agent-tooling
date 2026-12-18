@@ -1,6 +1,6 @@
 ---
 name: acemusic
-description: Make songs on this PC with the local `acemusic` CLI (ACE Music v1 Flash, an AI music model running on the RX 9070). Use this whenever the user wants to generate, write, compose or make a song, track, soundtrack, OST, beat, jingle, theme or instrumental; wants lyrics written and sung; asks about acemusic, ACE Music, ACE-Step or "Flash"; wants a score/sheet music/MIDI of a generated song; wants to retake, rename, export or list their generated songs; or asks why acemusic changed their prompt, how fast it runs or how much VRAM it uses. Also use it for any project that mixes music with Blender or other GPU work, because the music must run as its own step to avoid running the 16 GB card out of memory. Use it even if they just say "make me a song about X" without naming the tool.
+description: Make songs on this PC with the local `acemusic` CLI (ACE Music v1 Flash, an AI music model running on the RX 9070). Use this whenever the user wants to generate, write, compose or make a song, track, soundtrack, OST, beat, jingle, theme or instrumental; wants lyrics written and sung; asks about acemusic, ACE Music, ACE-Step or "Flash"; wants a score/sheet music/MIDI of a generated song; wants to retake, rename, export or list their generated songs; or asks why acemusic changed their prompt, how fast it runs or how much VRAM it uses. Also use it for any project that mixes music with Blender, sound effects or other GPU work, because the music must run as its own step to avoid running the 16 GB card out of memory. Sound effects themselves are the sfx skill. Use it even if they just say "make me a song about X" without naming the tool.
 ---
 
 # acemusic (ACE Music v1 Flash, local)
@@ -23,11 +23,11 @@ The service runs one song at a time; others queue. Before starting a job, run `a
 
 ## GPU safety: follow these steps every time
 
-The card has 16 GB (16,304 MiB). While the acemusic service runs it holds **about 14.5 GiB the whole time, idle or not**: about 7.6 GiB for the audio worker and about 7.0 GiB that vLLM reserves up front. The desktop needs about 0.85 GiB, which leaves only about 0.5 GiB. Anything else on the GPU at the same time (Blender, a game, Cemu, Lichii, ollama) overflows VRAM. The likely results are out-of-memory crashes, a frozen desktop or a lost Blender scene. The user has asked for these steps to be followed every time.
+The card has 16 GB (16,304 MiB). While the acemusic service runs it holds **about 14.5 GiB the whole time, idle or not**: about 7.6 GiB for the audio worker and about 7.0 GiB that vLLM reserves up front. The desktop needs about 0.85 GiB, which leaves only about 0.5 GiB. Anything else on the GPU at the same time (Blender, a game, Cemu, Lichii, ollama, or a sound-effect run with the `sfx` skill) overflows VRAM. The likely results are out-of-memory crashes, a frozen desktop or a lost Blender scene. The user has asked for these steps to be followed every time.
 
 Every acemusic command except `acemusic ps` (including `list`, `show`, `score` and `plan`) can start the service and grab that memory. Treat any acemusic command as "the GPU is now taken".
 
-If the `agent-tooling` repo is installed, run the whole music step under its shared GPU lock, which also performs the checks below and keeps Blender and engine jobs from starting meanwhile: `~/Work/agent-tooling/bin/gpu-lock run --music --owner acemusic -- sh -c 'acemusic run ...; acemusic service stop'` (exit 69 = a check failed, 75 = another GPU job holds the lock).
+If the `agent-tooling` repo is installed, run the whole music step under its shared GPU lock, which also performs the checks below and keeps Blender, engine and sound-effect jobs from starting meanwhile: `~/Work/agent-tooling/bin/gpu-lock run --exclusive --owner acemusic -- sh -c 'acemusic run ...; acemusic service stop'` (exit 69 = a check failed, 75 = another GPU job holds the lock).
 
 ### 1. Check before you start the service
 
@@ -54,6 +54,10 @@ acemusic service stop
 ```
 
 Then run the VRAM check again and confirm it's back near the desktop's share (about 0.85 GiB) and that `rocm-smi --showpids` shows no acemusic or vLLM processes. Only then go back to Blender or other GPU work. Stop the service at the end of any music task too, unless the user says they're about to make more songs.
+
+### Projects that also need sound effects
+
+Sound effects (the `sfx` skill) need most of the card too, so music and sound effects are separate steps, never at the same time. Make the sound effects first (`sfx` exits by itself and frees the GPU), then start acemusic; or finish the music and run `acemusic service stop` before `sfx`. `sfx` refuses to start while the acemusic service is up, and acemusic must not be started while an `sfx` run is going (`gpu-lock doctor` shows it under `sfx`).
 
 ### Projects that also use Blender
 

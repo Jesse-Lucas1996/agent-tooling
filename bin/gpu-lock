@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """One GPU owner at a time, shared by every project on this machine.
 
-Blender jobs, engine captures and acemusic all take the same lock, so a modelling
-job can't start while the music service holds ~14.5 GB of VRAM, and music can't
-start while Blender or a game is open.
+Blender jobs, engine captures, acemusic and sound-effect generation (sfx) all take
+the same lock, so a modelling job can't start while music or sound effects hold
+most of the VRAM, and those can't start while Blender or a game is open.
 
   gpu-lock doctor                          GPU state as JSON (no lock taken)
   gpu-lock run --owner blender -- CMD...   run CMD holding the lock (draw checks)
-  gpu-lock run --music --owner acemusic -- CMD...
-                                           run CMD holding the lock (music checks)
+  gpu-lock run --exclusive --owner sfx -- CMD...
+                                           run CMD holding the lock (whole-GPU checks: music, sound effects)
+  gpu-lock run --music ...                 same as --exclusive
 
 Exit status: CMD's own status, 75 if the lock is busy, 69 if a GPU check fails.
 Lock file: $AGENT_GPU_LOCK, default ~/.local/state/agent-tooling/gpu.lock.
@@ -28,6 +29,9 @@ LOCK = Path(os.environ.get("AGENT_GPU_LOCK", Path.home() / ".local/state/agent-t
 DRAW_MAX = int(os.environ.get("AGENT_GPU_DRAW_MAX_MIB", 11000))
 MUSIC_MAX = int(os.environ.get("AGENT_GPU_MUSIC_MAX_MIB", 1536))
 MUSIC_PROCS = ("acemusic", "vllm", "ace_step", "ace-step")
+# matched against the full command line: python processes all share the comm "python3"
+# (only python processes, so an install or download whose command mentions the model doesn't count)
+EXCLUSIVE_CMDLINE = ("sfx_worker.py", "infer_from_pipeline.py", "moss_sound_effect_app.py")
 GPU_APPS = ("blender", "cemu", "lichii", "eden", "ollama", "steam", "wine64")
 EXIT_BUSY, EXIT_UNSAFE = 75, 69
 
@@ -52,14 +56,17 @@ def _card():
 
 
 def _procs():
+    """(comm, cmdline) of every other process."""
     me = os.getpid()
     for p in Path("/proc").glob("[0-9]*"):
         if int(p.name) in (me, os.getppid()):
             continue
         try:
-            yield (p / "comm").read_text().strip().lower()
+            comm = (p / "comm").read_text().strip().lower()
+            cmd = (p / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace").lower()
         except OSError:
             continue
+        yield comm, cmd
 
 
 def inspect() -> dict:
@@ -67,7 +74,8 @@ def inspect() -> dict:
     used = _int(card / "mem_info_vram_used") if card else None
     total = _int(card / "mem_info_vram_total") if card else None
     temp = next((_int(t) for t in sorted(card.glob("hwmon/hwmon*/temp2_input"))), None) if card else None
-    procs = set(_procs())
+    procs = list(_procs())
+    comms = {c for c, _ in procs}
     holder = None
     try:
         holder = json.loads(LOCK.read_text() or "null")
@@ -78,8 +86,10 @@ def inspect() -> dict:
         "vram_used_mib": None if used is None else used // 1048576,
         "vram_total_mib": None if total is None else total // 1048576,
         "junction_c": None if temp is None else temp / 1000,
-        "music": sorted(p for p in procs if any(s in p for s in MUSIC_PROCS)),
-        "gpu_apps": sorted(p for p in procs if p.startswith(GPU_APPS)),
+        "music": sorted(c for c in comms if any(s in c for s in MUSIC_PROCS)),
+        "sfx": sorted({next(s for s in EXCLUSIVE_CMDLINE if s in cmd) for c, cmd in procs
+                       if c.startswith("python") and any(s in cmd for s in EXCLUSIVE_CMDLINE)}),
+        "gpu_apps": sorted(c for c in comms if c.startswith(GPU_APPS)),
         "last_holder": holder,
         "lock_file": str(LOCK),
     }
@@ -88,23 +98,32 @@ def inspect() -> dict:
 def check_draw(s: dict) -> None:
     if s["music"]:
         raise Unsafe("Music generation is running (%s). Run `acemusic service stop` first." % ", ".join(s["music"]))
+    if s["sfx"]:
+        raise Unsafe("Sound-effect generation is running; it exits by itself when done. Wait for it.")
     if s["vram_used_mib"] is not None and s["vram_used_mib"] > DRAW_MAX:
         raise Unsafe(f"{s['vram_used_mib']} MiB VRAM in use (limit {DRAW_MAX}). Find what holds it before opening Blender.")
 
 
-def check_music(s: dict) -> None:
+def check_exclusive(s: dict) -> None:
+    """Music and sound effects each need most of the card."""
     if s["gpu_apps"]:
-        raise Unsafe("Save and close GPU applications before making music: " + ", ".join(s["gpu_apps"]))
+        raise Unsafe("Save and close GPU applications before making music or sound effects: " + ", ".join(s["gpu_apps"]))
+    if s["sfx"]:
+        raise Unsafe("Sound-effect generation is already running; wait for it to exit.")
     if s["vram_used_mib"] is None or s["junction_c"] is None:
-        raise Unsafe("Cannot read GPU VRAM or temperature; refusing to start music.")
+        raise Unsafe("Cannot read GPU VRAM or temperature; refusing to start.")
     if s["junction_c"] > 90:
         raise Unsafe(f"GPU junction at {s['junction_c']:.0f} C; wait until it is below 90 C.")
     if s["vram_used_mib"] >= MUSIC_MAX and not s["music"]:
-        raise Unsafe(f"{s['vram_used_mib']} MiB VRAM in use; music needs a GPU below {MUSIC_MAX} MiB.")
+        raise Unsafe(f"{s['vram_used_mib']} MiB VRAM in use; music and sound effects need a GPU below {MUSIC_MAX} MiB.")
+
+
+check_music = check_exclusive  # older name
 
 
 @contextlib.contextmanager
-def hold(owner: str, music: bool = False):
+def hold(owner: str, music: bool = False, exclusive: bool = False):
+    exclusive = exclusive or music
     import fcntl
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     with LOCK.open("a+") as fd:
@@ -113,10 +132,10 @@ def hold(owner: str, music: bool = False):
         except BlockingIOError:
             fd.seek(0)
             raise BlockingIOError("GPU lock busy: " + (fd.read().strip() or "unknown holder")) from None
-        (check_music if music else check_draw)(inspect())
+        (check_exclusive if exclusive else check_draw)(inspect())
         fd.seek(0)
         fd.truncate()
-        fd.write(json.dumps({"owner": owner, "pid": os.getpid(), "music": music}))
+        fd.write(json.dumps({"owner": owner, "pid": os.getpid(), "exclusive": exclusive}))
         fd.flush()
         yield
 
@@ -127,7 +146,8 @@ def main(argv=None) -> int:
     sub.add_parser("doctor")
     r = sub.add_parser("run")
     r.add_argument("--owner", default="job")
-    r.add_argument("--music", action="store_true", help="apply the music checks instead of the draw checks")
+    r.add_argument("--exclusive", "--music", dest="exclusive", action="store_true",
+                   help="whole-GPU checks (music, sound effects) instead of the draw checks")
     r.add_argument("cmd", nargs=argparse.REMAINDER)
     a = p.parse_args(argv)
     if a.action == "doctor":
@@ -137,7 +157,7 @@ def main(argv=None) -> int:
     if not cmd:
         p.error("give a command after --")
     try:
-        with hold(a.owner, a.music):
+        with hold(a.owner, exclusive=a.exclusive):
             return subprocess.run(cmd).returncode
     except BlockingIOError as e:
         print(f"gpu-lock: {e}", file=sys.stderr)

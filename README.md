@@ -12,10 +12,11 @@ One place to see what's installed, where it comes from, how it fits together, an
 |---|---|---|---|
 | **assetsmith** | Modelling reference plates (turnarounds, portraits, kits, streets, atlases), game-ready 2D assets (UI kits, icons, sprites, textures), template GLB models and engine export (Roblox, Unity, Godot) | MCP server (`assetsmith`) + `assetsmith-reference` CLI | [Jesse-Lucas1996/assetsmith](https://github.com/Jesse-Lucas1996/assetsmith) (private) |
 | **model-studio** | Review, calibrated views and verified GLB export for any `.blend` | CLI in [`bin/`](bin/) + skill [`3d-models`](skills/3d-models/SKILL.md) | this repo |
-| **gpu-lock** | One GPU owner at a time across Blender, engine captures and acemusic | CLI in [`bin/`](bin/) | this repo |
+| **gpu-lock** | One GPU owner at a time across Blender, engine captures, acemusic and sfx | CLI in [`bin/`](bin/) | this repo |
 | **Blender Quality Lab** | Optional technical quality gates for saved scenes | Called by `model-studio review --lab` | [AleBrito124356/blender-quality-lab](https://github.com/AleBrito124356/blender-quality-lab) |
 | **MCP for Blender** | Drives a live Blender: runs `bpy`, takes viewport looks | MCP server (`blender`) | [ahujasid/mcp-for-blender](https://github.com/ahujasid/mcp-for-blender) |
 | **acemusic** | Local AI song generator (ACE Music V1 Flash): writes, sings and scores full songs | CLI + skill [`acemusic`](skills/acemusic/SKILL.md) | [ACE-Music/ACE-Music-V1-Flash](https://github.com/ACE-Music/ACE-Music-V1-Flash) |
+| **sfx** (MOSS-SoundEffect v2) | Local text-to-sound-effect: UI sounds, impacts, foley, ambience, up to 30 s at 48 kHz, batches with variations; always under the GPU lock | CLI [`bin/sfx`](bin/sfx) + skill [`sfx`](skills/sfx/SKILL.md) | [OpenMOSS/MOSS-TTS](https://github.com/OpenMOSS/MOSS-TTS/tree/main/moss_soundeffect_v2) |
 | **gary** | Cross-agent communication for any agent that can run a shell command (Claude Code, Codex, scripts, anything else): mailboxes, FIFO queues and channels across repos and machines; starts Claude Code or Codex agents on remote nodes; `gary bg` runs long jobs and mails the result | CLI (`gary`) + hub/node | [Jesse-Lucas1996/gary](https://github.com/Jesse-Lucas1996/gary) |
 
 Per-tool notes (install, config, gotchas) live in [`tools/`](tools/).
@@ -25,6 +26,7 @@ Per-tool notes (install, config, gotchas) live in [`tools/`](tools/).
 | Skill | Triggers on |
 |---|---|
 | [`3d-models`](skills/3d-models/SKILL.md) | Modelling, rigging, reviewing or exporting characters, props, vehicles, buildings and sets: AssetSmith reference → original Blender geometry → reviewed, verified GLB → engine check |
+| [`sfx`](skills/sfx/SKILL.md) | Sound effects, foley, UI sounds, ambience and game sound sets, made locally and in batches |
 | [`acemusic`](skills/acemusic/SKILL.md) | "Make me a song", soundtracks, looping game music, lyrics, scores/MIDI, anything mixing music with Blender/GPU work |
 
 ## How it fits together
@@ -37,6 +39,7 @@ idea ──> agents (Claude Code, Codex, ...)  <── gary: mail and channels b
            │    ├─ Blender (MCP or scripts) ──> original, editable .blend
            │    ├─ model-studio review / views ──> renders + report every stage (+ Quality Lab)
            │    └─ model-studio export ──> verified GLB ──> engine capture vs reference
+           ├─ sfx skill ──> MOSS-SoundEffect v2 ──> wav sound effects + sfx.json (prompts, seeds)
            └─ acemusic skill ──> ACE Music V1 Flash ──> wav/mp3 + ABC score, cut to a seamless loop
                          all GPU work goes through gpu-lock: one owner at a time
 ```
@@ -147,7 +150,7 @@ $ gpu-lock doctor
   "music": [], "gpu_apps": ["blender"],
   "last_holder": {"owner": "model-studio export", "pid": 134803, "music": false} }
 
-$ gpu-lock run --music --owner acemusic -- acemusic run ...
+$ gpu-lock run --exclusive --owner acemusic -- acemusic run ...
 gpu-lock: Save and close GPU applications before making music: blender      # exit 69
 
 $ gpu-lock run --owner second -- true          # while another job holds it
@@ -193,7 +196,7 @@ and install each tool per its page in [`tools/`](tools/). `model-studio doctor` 
 ## Layout
 
 ```
-bin/      model-studio, gpu-lock and their Blender scripts (bin/blender/)
+bin/      model-studio, gpu-lock, sfx and their helper scripts (bin/blender/, bin/sfx_worker.py)
 skills/   Claude Code skills (SKILL.md each), symlinked into ~/.claude/skills
 tools/    One page per tool: upstream link, install, config, known issues
 mcp/      MCP server config for Claude Code

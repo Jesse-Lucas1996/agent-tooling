@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Generate sound effects locally with MOSS-SoundEffect v2, always under the shared GPU lock.
+
+  sfx "glass bottle shatters on stone" [more prompts...] [-n 3] [--seconds 2.5] [-o DIR]
+  sfx --batch sounds.json [-o DIR]          # [{"name": "shatter", "prompt": "...", "seconds": 2, "variations": 3}]
+  sfx doctor                                # install paths, weights, GPU state
+
+One run loads the model once (~11 GB VRAM, about a minute), makes every sound in the request, writes
+DIR/<name>-<seed>.wav (48 kHz) plus DIR/sfx.json, then exits so the VRAM is free again. Like music, it needs the
+GPU to itself: it refuses to start while Blender, a game or acemusic is using the GPU (gpu-lock --exclusive).
+
+Install location: $MOSS_SFX_HOME (default ~/Work/moss-soundeffect) with .venv/ and weights/.
+Exit status: 0 ok, 2 bad input or generation failed, 69 GPU check failed, 75 GPU lock busy.
+"""
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+HOME = Path(os.environ.get("MOSS_SFX_HOME", Path.home() / "Work/moss-soundeffect"))
+PY = HOME / ".venv/bin/python"
+WEIGHTS = Path(os.environ.get("MOSS_SFX_WEIGHTS", HOME / "weights"))
+
+_loader = importlib.machinery.SourceFileLoader("gpu_lock", str(HERE / "gpu-lock"))
+_spec = importlib.util.spec_from_loader("gpu_lock", _loader)
+gpu = importlib.util.module_from_spec(_spec)
+_loader.exec_module(gpu)
+
+
+def doctor() -> int:
+    files = sorted(p.relative_to(WEIGHTS).as_posix() for p in WEIGHTS.rglob("*.safetensors")) if WEIGHTS.is_dir() else []
+    print(json.dumps({"home": str(HOME), "python": str(PY) if PY.exists() else None, "weights": str(WEIGHTS),
+                      "weight_files": files, "ffmpeg": shutil.which("ffmpeg"), "gpu": gpu.inspect()}, indent=2))
+    return 0 if PY.exists() and files else 1
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["doctor"]:
+        return doctor()
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if argv else 2
+    if not PY.exists() or not WEIGHTS.is_dir():
+        print(f"sfx: not installed (need {PY} and {WEIGHTS}); see tools/moss-soundeffect.md", file=sys.stderr)
+        return 2
+    env = {**os.environ, "TORCHDYNAMO_DISABLE": os.environ.get("TORCHDYNAMO_DISABLE", "1"),
+           "MOSS_SFX_WEIGHTS": str(WEIGHTS), "PYTHONPATH": str(HOME / "MOSS-TTS")}
+    try:
+        with gpu.hold("sfx", exclusive=True):
+            return subprocess.run([str(PY), str(HERE / "sfx_worker.py"), *argv], env=env).returncode
+    except BlockingIOError as exc:
+        print(f"sfx: {exc}", file=sys.stderr)
+        return gpu.EXIT_BUSY
+    except gpu.Unsafe as exc:
+        print(f"sfx: {exc}", file=sys.stderr)
+        return gpu.EXIT_UNSAFE
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
