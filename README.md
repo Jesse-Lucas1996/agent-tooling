@@ -1,6 +1,7 @@
 # agent-tooling
 
-The tools, MCP servers and skills my agents (Claude Code, Codex) use to make game art, 3D models and music.
+The tools, MCP servers and skills my agents (Claude Code, Codex) use to make game art, 3D models and music, and to
+work together across repos and machines.
 One place to see what's installed, where it comes from, how it fits together, and what it actually produces.
 
 > Private while it's still being set up.
@@ -15,6 +16,7 @@ One place to see what's installed, where it comes from, how it fits together, an
 | **Blender Quality Lab** | Optional technical quality gates for saved scenes | Called by `model-studio review --lab` | [AleBrito124356/blender-quality-lab](https://github.com/AleBrito124356/blender-quality-lab) |
 | **MCP for Blender** | Drives a live Blender: runs `bpy`, takes viewport looks | MCP server (`blender`) | [ahujasid/mcp-for-blender](https://github.com/ahujasid/mcp-for-blender) |
 | **acemusic** | Local AI song generator (ACE Music V1 Flash): writes, sings and scores full songs | CLI + skill [`acemusic`](skills/acemusic/SKILL.md) | [ACE-Music/ACE-Music-V1-Flash](https://github.com/ACE-Music/ACE-Music-V1-Flash) |
+| **gary** | Mailbox, FIFO queues and channels for agents across repos and machines; spawns Claude Code agents on remote nodes; `gary bg` runs long jobs and mails the result | CLI (`gary`) + hub/node | [Jesse-Lucas1996/gary](https://github.com/Jesse-Lucas1996/gary) |
 
 Per-tool notes (install, config, gotchas) live in [`tools/`](tools/).
 
@@ -28,7 +30,7 @@ Per-tool notes (install, config, gotchas) live in [`tools/`](tools/).
 ## How it fits together
 
 ```
-idea ──> agent (Claude Code / Codex)
+idea ──> agent (Claude Code / Codex)  <── gary: mail, channels, spawned agents on other machines, bg job results
            ├─ assetsmith MCP ────> 2D UI / icons / sprites / textures ──> engine export
            ├─ 3d-models skill
            │    ├─ assetsmith-reference ──> reference plate + registration (scale, pose, continuity)
@@ -151,6 +153,16 @@ gpu-lock: Save and close GPU applications before making music: blender      # ex
 $ gpu-lock run --owner second -- true          # while another job holds it
 gpu-lock: GPU lock busy: {"owner": "holder", "pid": 131374, "music": false}  # exit 75
 ```
+
+### gary: agents talking to each other
+
+```text
+$ gary send reviewer --from planner "review branch auth-refactor" --expect-reply
+$ gary bg --as modeller --note "export all props" -- model-studio export props.blend --target roblox
+$ gary recv modeller          # later, one message: the note, exit code, duration, last 20 log lines
+```
+
+See [tools/gary.md](tools/gary.md) for hubs, nodes, spawning agents and the rules that stop reply loops.
 
 ### acemusic: music
 
