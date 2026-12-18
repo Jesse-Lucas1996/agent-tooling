@@ -100,7 +100,7 @@ When the user gave a detailed description and cares about it, stop the plan from
 P="<description>"; acemusic run "$P" --plan-caption "$P" --plan-caption-prompt -o out.mp3
 ```
 
-`--plan-caption` makes the music tokens and DiT follow `$P` instead of the rewrite. `--plan-caption-prompt` keeps the rewrite out of the later stages too. The limit is 2048 characters. A loose description can come out better with the rewrite, so use this when the specifics matter, or when a first take dropped something.
+`--plan-caption` makes the music tokens and DiT follow `$P` instead of the rewrite (`--plan-caption-file <file>` reads it from a file). `--plan-caption-prompt` keeps the rewrite out of the later stages too. The limit is 2048 characters. A loose description can come out better with the rewrite, so use this when the specifics matter, or when a first take dropped something. `--plan-caption` can't be combined with `--plan`; to do both, see the next section.
 
 ### Pinning BPM, key, length or meter
 
@@ -113,7 +113,15 @@ timesignature: 4
 duration: 150
 ```
 
-Then pass it with `acemusic run "$P" --plan plan.txt [--plan-caption "$P" --plan-caption-prompt]`. The fields are `bpm, caption, duration, keyscale, language, timesignature`.
+Then pass it with `acemusic run "$P" --plan plan.txt`. The fields are `bpm, caption, duration, keyscale, language, timesignature`.
+
+**`--plan`, `--plan-caption` and `--plan-caption-file` are mutually exclusive.** Passing two of them fails at once with `error: the argument '--plan <file>' cannot be used with '--plan-caption <plan-caption>'` (nothing is queued). To pin fields *and* keep the user's wording, put the wording in the plan file as a `caption:` line and keep `--plan-caption-prompt`, which does combine with `--plan`:
+
+```bash
+P="<description>"
+printf 'bpm: 128\nkeyscale: E minor\nduration: 150\ncaption: %s\n' "$P" > plan.txt
+acemusic run "$P" --plan plan.txt --plan-caption-prompt --abc -o out.mp3 -q --json
+```
 
 **Known bug:** `acemusic plan "<description>"` fails with `Error: No such file or directory (os error 2)`, and it **still leaves a job queued in the service**. Don't use it. Write the plan file by hand, or export the plan of an existing song with `acemusic plan --from <song-id> -o plan.txt`, which works. If you ever trigger the bug, run `acemusic ps` and `acemusic stop <id>` on your stray jobs. Never stop the user's own songs.
 
