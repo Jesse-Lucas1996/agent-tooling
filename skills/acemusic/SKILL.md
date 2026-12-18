@@ -125,6 +125,17 @@ acemusic run "$P" --plan plan.txt --plan-caption-prompt --abc -o out.mp3 -q --js
 
 **Known bug:** `acemusic plan "<description>"` fails with `Error: No such file or directory (os error 2)`, and it **still leaves a job queued in the service**. Don't use it. Write the plan file by hand, or export the plan of an existing song with `acemusic plan --from <song-id> -o plan.txt`, which works. If you ever trigger the bug, run `acemusic ps` and `acemusic stop <id>` on your stray jobs. Never stop the user's own songs.
 
+## Looping background music for games
+
+The model always writes a song with an ending, so a loop is cut from it afterwards. This worked well (Sideshow Smash, poc 9):
+
+1. **Generate for looping.** Instrumental, with a plan file pinning `bpm`, `keyscale`, `timesignature: 4` and `duration` (about 120 s gives a ~100 s loop), plus `caption:` holding the description and `--plan-caption-prompt`. In the description ask for "steady tempo and constant energy the whole way, no intro, no fade-out, seamless loopable background music. No vocals." Use section tags with no lines (`[Main Theme - ...]`, `[B Section - ...]`, a last `[Main Theme - ... No Ending, Loops Back to Start]`). Output `--format wav` so the cut is sample-exact.
+2. **Find the loop point by matching the opening, not by the beat grid.** The songs tend to bring the main theme back late (here at 101.05 s of 119, right after a one-bar drum break). Compute band onset envelopes (10 ms hops, low/mid/high bands), then slide the first 10 s along 70–95 % of the song and take the best correlation (a clear winner scored 0.87 against ~0.8 for the rest). Refine to the sample with a waveform correlation within ±20 ms. Folding onsets on the plan's beat grid did not work: the grid phase is unreliable.
+3. **Check the seam.** Apply a 60 ms crossfade (tail after the loop point into the head), tile it three times, and compare the largest sample step at the seams with the 99.9th percentile step of the whole track: the seam should be far below it. Export the three-loop tile as a preview the user can listen to.
+4. **Export** the loop plus whatever overlap the game's player expects. A Web Audio player that crossfades the last N ms into the start needs the loop plus N ms of what follows; a plain `loop = true` buffer needs exactly the loop. Read the game's audio code before deciding. Keep the original track as a backup next to the new one.
+
+The music step still follows GPU safety: `acemusic service stop` before starting the game or anything else on the GPU.
+
 ## Writing lyrics
 
 Write the lyrics yourself to fit the brief, then save them as a UTF-8 file. The built-in examples (`acemusic examples`, `acemusic run --example 009`) follow this format:
