@@ -12,6 +12,7 @@ was asked for, writes the files and exits, which frees the VRAM.
 
 - One sound is at most **30 s**. The tested weights produced **48 kHz mono, 16-bit PCM WAV**.
 - On this RX 9070, use **`--desktop`** to limit memory pressure while working. It restricts only the worker. It still needs the GPU lock and a clear preflight. The unmodified all-GPU path ran out of memory decoding the first 1.4 s effect. Even a short request processes a 30 s latent.
+- With **`--desktop` and normal attention**, 100 steps and CFG 4, `sfx.json` reported a **22.0 s** load, **24.4, 21.1 and 21.8 s** generation times and **11.26 GiB** peak PyTorch allocation. Use this configuration first. Keep `--safe-attention` for troubleshooting.
 - The first six-sound batch used `--desktop --safe-attention`, 100 steps and CFG 4. Its `sfx.json` recorded **20.6 s** to load, then **84.9, 82.6, 82.6, 82.4, 84.7 and 84.3 s** per take. Peak PyTorch allocation was **11.49 GiB**. Device usage, including the desktop and cached memory, peaked higher. See [measurements and seeds](../../tools/moss-soundeffect.md#performance-on-this-machine-rx-9070-16-gb).
 - Batch every sound and variation for one task so the model only loads once.
 - The Steam client, Blender, games and emulators count as GPU apps: close them first (see below).

@@ -56,6 +56,18 @@ The retry used `sfx --desktop --safe-attention --batch sounds.json -o sfx/test` 
 
 The manifest recorded `load_seconds` **20.6**, `total_seconds` **522.1** and `peak_vram_gib` **11.49**. The last value measures live PyTorch allocations. Separate half-second board readings during generation reached 14,323 MiB including desktop, driver and reserved memory, with a maximum observed junction of 84 °C. VRAM returned to 857 MiB after exit. Service launch and interpreter startup are outside the manifest timer. One batch cannot establish a guarantee for other machines or model versions.
 
+### Normal attention follow-up
+
+Using `--desktop` with normal attention at the same step count and CFG gave these results. The greatsword prompt and seed repeat the first take above.
+
+| Sound | Seed | Requested (s) | Trimmed (s) | generation_seconds |
+| --- | ---: | ---: | ---: | ---: |
+| Greatsword | 91 | 1.4 | 0.891 | 24.4 |
+| Blade | 93 | 1.0 | 0.290 | 21.1 |
+| Blade | 94 | 1.0 | 0.512 | 21.8 |
+
+The second manifest reported `load_seconds` **22.0**, `total_seconds` **89.4** and `peak_vram_gib` **11.26**. Board readings reached 13,974 MiB and 80 °C at the junction. Usage fell to 905 MiB after exit. Start with `--desktop` alone on this machine. The repeated prompt took 24.4 s versus 84.9 s with safe attention. The trimmed output length also changed, so keep approved WAVs. This comparison measures the attention setting. We did not measure input latency or obtain successful all-GPU timings for comparison.
+
 ### Desktop mode
 
 `--desktop` keeps the text encoder and diffusion on the GPU. The DAC decoder runs on CPU in 150-frame windows with a 32-frame halo using the 960-sample hop of this model. The worker keeps the requested prefix plus context and stitches only the interiors. This avoids allocating 30 seconds of full-resolution GPU features for a one-shot. `--safe-attention` changes attention separately.
