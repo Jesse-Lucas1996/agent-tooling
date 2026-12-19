@@ -18,6 +18,7 @@ One place to see what's installed, where it comes from, how it fits together, an
 | **acemusic** | Local AI song generator (ACE Music V1 Flash): writes, sings and scores full songs | CLI + skill [`acemusic`](skills/acemusic/SKILL.md) | [ACE-Music/ACE-Music-V1-Flash](https://github.com/ACE-Music/ACE-Music-V1-Flash) |
 | **sfx** (MOSS-SoundEffect v2) | Local text-to-sound-effect: UI sounds, impacts, foley, ambience, up to 30 s at 48 kHz, batches with variations; always under the GPU lock | CLI [`bin/sfx`](bin/sfx) + skill [`sfx`](skills/sfx/SKILL.md) | [OpenMOSS/MOSS-TTS](https://github.com/OpenMOSS/MOSS-TTS/tree/main/moss_soundeffect_v2) |
 | **gary** | Cross-agent communication for any agent that can run a shell command (Claude Code, Codex, scripts, anything else): mailboxes, FIFO queues and channels across repos and machines; starts Claude Code or Codex agents on remote nodes; `gary bg` runs long jobs and mails the result | CLI (`gary`) + hub/node | [Jesse-Lucas1996/gary](https://github.com/Jesse-Lucas1996/gary) |
+| **herdr** | Terminal workspace manager for coding agents: persistent workspaces, tabs and panes; knows which agent runs in each pane and whether it is working, blocked or done; one agent can split a pane, start another, prompt it and wait on it | CLI (`herdr`, socket API) + desktop app (`herdr-app`) + `herdr --skill` | [herdrdev/herdr](https://github.com/herdrdev/herdr) |
 
 Per-tool notes (install, config, gotchas) live in [`tools/`](tools/).
 
@@ -33,6 +34,7 @@ Per-tool notes (install, config, gotchas) live in [`tools/`](tools/).
 
 ```
 idea ──> agents (Claude Code, Codex, ...)  <── gary: mail and channels between any agents, spawned agents, bg results
+           │                              <── herdr: agents side by side in panes, state (working/blocked/done), prompt + wait
            ├─ assetsmith MCP ────> 2D UI / icons / sprites / textures ──> engine export
            ├─ 3d-models skill
            │    ├─ assetsmith-reference ──> reference plate + registration (scale, pose, continuity)
@@ -169,6 +171,19 @@ $ gary recv modeller          # later, one message: the note, exit code, duratio
 ```
 
 See [tools/gary.md](tools/gary.md) for hubs, nodes, spawning agents and the rules that stop reply loops.
+
+### herdr: agents side by side
+
+One agent starts and drives another in the next pane, then waits for its turn to end.
+
+```text
+$ herdr pane split --current --direction right --cwd "$PWD" --no-focus
+$ herdr agent start reviewer --kind codex --pane w1:p2
+$ herdr agent prompt reviewer "review the diff on this branch" --wait
+$ herdr agent read reviewer
+```
+
+See [tools/herdr.md](tools/herdr.md) for install, integrations, IDs and remote machines.
 
 ### acemusic: music
 
