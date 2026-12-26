@@ -4,8 +4,6 @@ The tools, MCP servers and skills my agents (Claude Code, Codex) use to make gam
 work together across repos and machines.
 One place to see what's installed, where it comes from, how it fits together, and what it actually produces.
 
-> Private while it's still being set up.
-
 ## Tools
 
 | Tool | What it does | Agent interface | Source |
