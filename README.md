@@ -10,12 +10,13 @@ One place to see what's installed, where it comes from, how it fits together, an
 |---|---|---|---|
 | **assetsmith** | Modelling reference plates (turnarounds, portraits, kits, streets, atlases), game-ready 2D assets (UI kits, icons, sprites, textures), template GLB models and engine export (Roblox, Unity, Godot) | MCP server (`assetsmith`) + `assetsmith-reference` CLI | [Jesse-Lucas1996/assetsmith](https://github.com/Jesse-Lucas1996/assetsmith) (private) |
 | **model-studio** | Review, calibrated views and verified GLB export for any `.blend` | CLI in [`bin/`](bin/) + skill [`3d-models`](skills/3d-models/SKILL.md) | this repo |
-| **gpu-lock** | One GPU owner at a time across Blender, engine captures, acemusic and sfx | CLI in [`bin/`](bin/) | this repo |
+| **gpu-lock** | One GPU owner at a time across Blender, engine captures, acemusic, sfx and tts | CLI in [`bin/`](bin/) | this repo |
 | **Blender Quality Lab** | Optional technical quality gates for saved scenes | Called by `model-studio review --lab` | [AleBrito124356/blender-quality-lab](https://github.com/AleBrito124356/blender-quality-lab) |
 | **MCP for Blender** | Drives a live Blender: runs `bpy`, takes viewport looks | MCP server (`blender`) | [ahujasid/mcp-for-blender](https://github.com/ahujasid/mcp-for-blender) |
 | **OpenVibeModel** | 19 skills for building editable, native-mesh models in Blender: references, sculpting, topology, faces, clothing, hard surface, materials, rigging, and aesthetic and technical review | Skills (`ovm-*`), installed with `npx skills add` ([notes](tools/openvibemodel.md)) | [Somiona/OpenVibeModel](https://github.com/Somiona/OpenVibeModel) |
 | **acemusic** | Local AI song generator (ACE Music V1 Flash): writes, sings and scores full songs | CLI + skill [`acemusic`](skills/acemusic/SKILL.md) | [ACE-Music/ACE-Music-V1-Flash](https://github.com/ACE-Music/ACE-Music-V1-Flash) |
 | **sfx** (MOSS-SoundEffect v2) | Local text-to-sound-effect: UI sounds, impacts, foley, ambience, up to 30 s at 48 kHz, batches with variations; always under the GPU lock | CLI [`bin/sfx`](bin/sfx) + skill [`sfx`](skills/sfx/SKILL.md) | [OpenMOSS/MOSS-TTS](https://github.com/OpenMOSS/MOSS-TTS/tree/main/moss_soundeffect_v2) |
+| **tts** (MOSS-TTS v1.5 + MOSS-VoiceGenerator) | Local voices: invent one from a description, clone one from a recording, then speak lines and narration at 48 kHz stereo in batches; always under the GPU lock | CLI [`bin/tts`](bin/tts) + skill [`tts`](skills/tts/SKILL.md) | [OpenMOSS/MOSS-TTS](https://github.com/OpenMOSS/MOSS-TTS) |
 | **gary** | Cross-agent communication for any agent that can run a shell command (Claude Code, Codex, scripts, anything else): mailboxes, FIFO queues and channels across repos and machines; starts Claude Code or Codex agents on remote nodes; `gary bg` runs long jobs and mails the result | CLI (`gary`) + hub/node | [Jesse-Lucas1996/gary](https://github.com/Jesse-Lucas1996/gary) |
 | **herdr** | Terminal workspace manager for coding agents: persistent workspaces, tabs and panes; knows which agent runs in each pane and whether it is working, blocked or done; one agent can split a pane, start another, prompt it and wait on it | CLI (`herdr`, socket API) + desktop app (`herdr-app`) + `herdr --skill` | [herdrdev/herdr](https://github.com/herdrdev/herdr) |
 
@@ -27,6 +28,7 @@ Per-tool notes (install, config, gotchas) live in [`tools/`](tools/).
 |---|---|
 | [`3d-models`](skills/3d-models/SKILL.md) | Modelling, rigging, reviewing or exporting characters, props, vehicles, buildings and sets: AssetSmith reference → original Blender geometry → reviewed, verified GLB → engine check |
 | [`sfx`](skills/sfx/SKILL.md) | Sound effects, foley, UI sounds, ambience and game sound sets, made locally and in batches |
+| [`tts`](skills/tts/SKILL.md) | Custom character voices, voice cloning, spoken lines, dialogue and narration, made locally and in batches |
 | [`acemusic`](skills/acemusic/SKILL.md) | "Make me a song", soundtracks, looping game music, lyrics, scores/MIDI, anything mixing music with Blender/GPU work |
 | [`gary`](skills/gary/SKILL.md) | Agent mail, team state, tasks, background jobs and spawning Claude, Codex or Antigravity workers |
 
@@ -42,6 +44,7 @@ idea ──> agents (Claude Code, Codex, ...)  <── gary: mail and channels b
            │    ├─ model-studio review / views ──> renders + report every stage (+ Quality Lab)
            │    └─ model-studio export ──> verified GLB ──> engine capture vs reference
            ├─ sfx skill ──> MOSS-SoundEffect v2 ──> wav sound effects + sfx.json (prompts, seeds)
+           ├─ tts skill ──> MOSS-VoiceGenerator (design) / MOSS-TTS v1.5 (say) ──> wav voice lines + tts.json (texts, seeds)
            └─ acemusic skill ──> ACE Music V1 Flash ──> wav/mp3 + ABC score, cut to a seamless loop
                          all GPU work goes through gpu-lock: one owner at a time
 ```
@@ -218,7 +221,7 @@ and install each tool per its page in [`tools/`](tools/). `model-studio doctor` 
 ## Layout
 
 ```
-bin/      model-studio, gpu-lock, sfx and their helper scripts (bin/blender/, bin/sfx_worker.py)
+bin/      model-studio, gpu-lock, sfx, tts and their helper scripts (bin/blender/, bin/sfx_worker.py, bin/tts_worker.py)
 skills/   Claude Code skills (SKILL.md each), symlinked into ~/.claude/skills
 tools/    One page per tool: upstream link, install, config, known issues
 mcp/      MCP server config for Claude Code

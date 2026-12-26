@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One GPU owner at a time, shared by every project on this machine.
 
-Blender jobs, engine captures, acemusic and sound-effect generation (sfx) all take
+Blender jobs, engine captures, acemusic, sound effects (sfx) and speech (tts) all take
 the same lock, so a modelling job can't start while music or sound effects hold
 most of the VRAM, and those can't start while Blender or a game is open.
 
@@ -31,7 +31,7 @@ MUSIC_MAX = int(os.environ.get("AGENT_GPU_MUSIC_MAX_MIB", 1536))
 MUSIC_PROCS = ("acemusic", "vllm", "ace_step", "ace-step")
 # matched against the full command line: python processes all share the comm "python3"
 # (only python processes, so an install or download whose command mentions the model doesn't count)
-EXCLUSIVE_CMDLINE = ("sfx_worker.py", "infer_from_pipeline.py", "moss_sound_effect_app.py")
+EXCLUSIVE_CMDLINE = ("sfx_worker.py", "tts_worker.py", "infer_from_pipeline.py", "moss_sound_effect_app.py")
 GPU_APPS = ("blender", "cemu", "lichii", "eden", "ollama", "steam", "wine64")
 EXIT_BUSY, EXIT_UNSAFE = 75, 69
 
@@ -99,7 +99,7 @@ def check_draw(s: dict) -> None:
     if s["music"]:
         raise Unsafe("Music generation is running (%s). Run `acemusic service stop` first." % ", ".join(s["music"]))
     if s["sfx"]:
-        raise Unsafe("Sound-effect generation is running; it exits by itself when done. Wait for it.")
+        raise Unsafe("Sound-effect or speech generation is running; it exits by itself when done. Wait for it.")
     if s["vram_used_mib"] is not None and s["vram_used_mib"] > DRAW_MAX:
         raise Unsafe(f"{s['vram_used_mib']} MiB VRAM in use (limit {DRAW_MAX}). Find what holds it before opening Blender.")
 
@@ -109,7 +109,7 @@ def check_exclusive(s: dict) -> None:
     if s["gpu_apps"]:
         raise Unsafe("Save and close GPU applications before making music or sound effects: " + ", ".join(s["gpu_apps"]))
     if s["sfx"]:
-        raise Unsafe("Sound-effect generation is already running; wait for it to exit.")
+        raise Unsafe("Sound-effect or speech generation is already running; wait for it to exit.")
     if s["vram_used_mib"] is None or s["junction_c"] is None:
         raise Unsafe("Cannot read GPU VRAM or temperature; refusing to start.")
     if s["junction_c"] > 90:

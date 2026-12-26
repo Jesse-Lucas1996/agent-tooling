@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""Design voices, clone voices and speak lines locally with MOSS-TTS, always under the shared GPU lock.
+
+  tts design "gruff old dwarf, slow and gravelly" --save dwarf [-n 3] [--text "..."]
+                                            # invent a voice from a description; keeps every take
+  tts pick dwarf 2                          # use take 2 as the dwarf's voice (take 1 is used until you pick)
+  tts add jesse recording.wav [--start 5]   # clone from a recording (up to 30 s; only with the speaker's consent)
+  tts say "Back again, are ye?" --voice dwarf [-n 2] [-o DIR]
+  tts say --file chapter.txt --voice dwarf  # or --batch lines.json: [{"name", "text", "voice", "variations"}]
+  tts voices                                # list saved voices
+  tts doctor                                # install paths, weights, free RAM, GPU state
+
+design uses MOSS-VoiceGenerator; say uses MOSS-TTS-Local-Transformer v1.5 (48 kHz stereo). One model is loaded per
+run and the process exits afterwards, which frees the VRAM. Protection is always on: exclusive GPU lock, audio codec
+on the CPU, 80% VRAM cap, 40 of 56 compute units, low CPU priority, and a pause between clips above 90 C.
+
+Install location: $MOSS_TTS_HOME (default ~/Work/moss-tts) with .venv/, weights/ and voices/.
+Exit status: 0 ok, 2 bad input or generation failed, 69 GPU or RAM check failed, 75 GPU lock busy.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+HOME = Path(os.environ.get("MOSS_TTS_HOME", Path.home() / "Work/moss-tts"))
+PY = HOME / ".venv/bin/python"
+WEIGHTS = Path(os.environ.get("MOSS_TTS_WEIGHTS", HOME / "weights"))
+VOICES = HOME / "voices"
+MODELS = {"design": ("MOSS-VoiceGenerator", "MOSS-Audio-Tokenizer"),
+          "say": ("MOSS-TTS-Local-Transformer-v1.5", "MOSS-Audio-Tokenizer-v2")}
+MIN_RAM_GIB = 11  # the codec alone is about 8 GiB in float32
+
+_loader = importlib.machinery.SourceFileLoader("gpu_lock", str(HERE / "gpu-lock"))
+_spec = importlib.util.spec_from_loader("gpu_lock", _loader)
+gpu = importlib.util.module_from_spec(_spec)
+_loader.exec_module(gpu)
+
+
+def ram_gib() -> float:
+    m = re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())
+    return int(m[1]) / 2**20 if m else 0.0
+
+
+def voice_dir(name: str, must_exist: bool = True) -> Path:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
+        raise ValueError(f"voice name {name!r}: use lowercase letters, digits, - and _")
+    d = VOICES / name
+    if must_exist and not (d / "ref.wav").is_file():
+        raise ValueError(f"no voice called {name!r}; see `tts voices`")
+    return d
+
+
+def doctor() -> int:
+    missing = [m for pair in MODELS.values() for m in pair if not list((WEIGHTS / m).glob("*.safetensors"))]
+    print(json.dumps({"home": str(HOME), "python": str(PY) if PY.exists() else None, "weights": str(WEIGHTS),
+                      "missing_models": missing, "ffmpeg": shutil.which("ffmpeg"),
+                      "ram_available_gib": round(ram_gib(), 1), "gpu": gpu.inspect()}, indent=2))
+    return 0 if PY.exists() and not missing else 1
+
+
+def voices() -> int:
+    for f in sorted(VOICES.glob("*/voice.json")):
+        v = json.loads(f.read_text())
+        takes = len(list(f.parent.glob("take-*.wav")))
+        print(f"{f.parent.name:<16} " + (f"take {v['take']} of {takes}: " if takes else "recording: ") + v["description"])
+    return 0
+
+
+def pick(a) -> int:
+    d = voice_dir(a.name)
+    take = d / f"take-{a.take}.wav"
+    if not take.is_file():
+        raise ValueError(f"{a.name} has no take {a.take}")
+    shutil.copyfile(take, d / "ref.wav")
+    meta = json.loads((d / "voice.json").read_text())
+    (d / "voice.json").write_text(json.dumps({**meta, "take": a.take}, indent=2) + "\n")
+    print(f"tts: {a.name} now uses take {a.take}")
+    return 0
+
+
+def new_voice(name: str) -> Path:
+    d = voice_dir(name, must_exist=False)
+    if d.exists():
+        raise ValueError(f"voice {name!r} already exists; choose another name or move {d} away")
+    return d
+
+
+def add(a) -> int:
+    src = Path(a.recording).resolve()
+    if not src.is_file():
+        raise ValueError(f"no such file: {src}")
+    d = new_voice(a.name)
+    d.mkdir(parents=True)
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(a.start), "-t", "30", "-i", f"file:{src}", "-vn",
+                        "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", str(d / "ref.wav")])
+    if r.returncode:
+        shutil.rmtree(d)
+        raise ValueError("ffmpeg could not read that recording")
+    (d / "voice.json").write_text(json.dumps({"description": f"cloned from {src.name}"}, indent=2) + "\n")
+    print(f"tts: saved voice {a.name}")
+    return 0
+
+
+def say_jobs(a) -> list[dict]:
+    if a.batch:
+        items = json.loads(Path(a.batch).read_text())
+    else:
+        items = [{"text": t} for t in a.texts] + ([{"text": Path(a.file).read_text(), "name": Path(a.file).stem}] if a.file else [])
+    if not isinstance(items, list) or not items:
+        raise ValueError("give one or more lines, --file FILE, or --batch FILE with a JSON list")
+    jobs = []
+    for i, it in enumerate(items):
+        it = {"text": it} if isinstance(it, str) else it
+        text = str(it.get("text", "")).strip()
+        if not text:
+            raise ValueError(f"item {i}: empty text")
+        voice = it.get("voice", a.voice)
+        jobs.append({"text": text, "name": str(it.get("name") or text), "voice": voice,
+                     "ref": str(voice_dir(voice) / "ref.wav") if voice else None,
+                     "language": it.get("language", a.language), "seed": int(it.get("seed", a.seed)),
+                     "variations": int(it.get("variations", a.variations))})
+    return jobs
+
+
+def generate(a) -> int:
+    if a.action == "design":
+        if not a.description.strip():
+            raise ValueError("empty description")
+        if a.variations < 1:
+            raise ValueError("-n must be at least 1")
+        spec = {"out": str(new_voice(a.save)), "description": a.description, "text": a.text, "seed": a.seed,
+                "variations": a.variations}
+    else:
+        spec = {"out": str(Path(a.out).resolve()), "jobs": say_jobs(a)}
+    model, codec = (WEIGHTS / m for m in MODELS[a.action])
+    if not PY.exists() or not model.is_dir() or not codec.is_dir():
+        print(f"tts: not installed (need {PY}, {model} and {codec}); see tools/moss-tts.md", file=sys.stderr)
+        return 2
+    spec.update(action=a.action, model=str(model), codec=str(codec), safe_attention=a.safe_attention)
+    env = {**os.environ, "TORCHDYNAMO_DISABLE": "1", "HF_HUB_OFFLINE": "1", "TOKENIZERS_PARALLELISM": "false",
+           "OMP_NUM_THREADS": "4", "MKL_NUM_THREADS": "4"}
+    if "ROC_GLOBAL_CU_MASK" not in env:
+        env.setdefault("HSA_CU_MASK", "0:0-39")  # RX 9070: leave 16 of 56 compute units to the desktop
+    try:
+        with gpu.hold("tts", exclusive=True):
+            if ram_gib() < MIN_RAM_GIB:
+                raise gpu.Unsafe(f"{ram_gib():.1f} GiB RAM free; the audio codec needs {MIN_RAM_GIB}. Close something first.")
+            return subprocess.run([str(PY), str(HERE / "tts_worker.py")], input=json.dumps(spec), text=True, env=env).returncode
+    except BlockingIOError as exc:
+        print(f"tts: {exc}", file=sys.stderr)
+        return gpu.EXIT_BUSY
+    except gpu.Unsafe as exc:
+        print(f"tts: {exc}", file=sys.stderr)
+        return gpu.EXIT_UNSAFE
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="tts", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="action", required=True)
+    sub.add_parser("doctor")
+    sub.add_parser("voices")
+    q = sub.add_parser("pick")
+    q.add_argument("name")
+    q.add_argument("take", type=int)
+    q = sub.add_parser("add")
+    q.add_argument("name")
+    q.add_argument("recording")
+    q.add_argument("--start", type=float, default=0, help="seconds to skip at the start of the recording")
+    q = sub.add_parser("design")
+    q.add_argument("description")
+    q.add_argument("--save", required=True, metavar="NAME")
+    q.add_argument("--text", default="Well now, let me tell you how it happened. It was late, the rain had just stopped, "
+                                     "and nobody on that road expected to see a light in the window.",
+                   help="what the takes say; a line in the character's own style works best (English or Chinese)")
+    q.add_argument("-n", "--variations", type=int, default=3)
+    q.add_argument("--seed", type=int, default=1)
+    q.add_argument("--safe-attention", action="store_true", help="plain attention, after a GPU fault or hang")
+    q = sub.add_parser("say")
+    q.add_argument("texts", nargs="*")
+    q.add_argument("--voice")
+    q.add_argument("--file")
+    q.add_argument("--batch")
+    q.add_argument("-o", "--out", default="tts-out")
+    q.add_argument("--language", default="English")
+    q.add_argument("-n", "--variations", type=int, default=1)
+    q.add_argument("--seed", type=int, default=1)
+    q.add_argument("--safe-attention", action="store_true", help="plain attention, after a GPU fault or hang")
+    a = p.parse_args(argv)
+    try:
+        return {"doctor": lambda a: doctor(), "voices": lambda a: voices(), "pick": pick, "add": add,
+                "design": generate, "say": generate}[a.action](a)
+    except (ValueError, OSError) as exc:
+        print(f"tts: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
