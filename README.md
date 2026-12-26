@@ -48,37 +48,56 @@ idea ──> agents (Claude Code, Codex, ...)  <── gary: mail and channels b
 
 ## What it produces
 
-Everything below is real output from these tools. The assetsmith examples are modelling references made for the
-souls-engine game; the model-studio examples use assetsmith's generic signal-lamp model.
+Everything below is real output from these agents and tools, most of it for a dark fantasy action game set in a
+dried-out Mumbai. Each picture says how it was made.
+
+### Concept art: Codex working from a style guide
+
+One written style guide (palette, shapes, materials, light, what to reject) is given to every agent. Codex paints with
+its built-in image generation, checks its own pictures against the guide and redoes the faults. AI-generated concept art:
+
+![key art: a traveller above a dry harbour](docs/examples/art-world.jpg)
+
+**Areas**, each with its own light and colour:
+
+![nine areas of the game](docs/examples/art-areas.jpg)
+
+**Turnaround and construction details**, drawn to be modelled from:
+
+![hero turnaround](docs/examples/art-hero-turnaround.jpg)
+
+<img src="docs/examples/art-hero-details.jpg" alt="scarf, belt, shoulder plates and hem up close" width="600">
+
+**Starting classes** on one body, told apart by outline, and a **screen design**:
+
+![six starting classes](docs/examples/art-classes.jpg)
+
+![character creation screen design](docs/examples/art-screen.jpg)
+
+### 3D models: Claude Code in Blender
+
+An original boss, modelled, textured, rigged and animated from Python scripts in Blender. Blender renders, with a
+person-sized post for scale:
+
+![fish boss from four sides](docs/examples/model-fish-boss.jpg)
+
+Eight of its moves, five frames each:
+
+![fish boss animation sheet](docs/examples/model-fish-anims.jpg)
+
+The same model captured in Unreal Engine 5.9:
+
+![fish boss in Unreal Engine](docs/examples/model-fish-engine.jpg)
 
 ### assetsmith: modelling references
 
 `assetsmith-reference` turns a JSON brief into a reference plate for modelling, then measures it (scale, pose,
-baseline and height agreement between views) so the modeller can trust it. One brief per mode:
-
-**Turnaround** (front / profile / back of one character at true height):
+baseline and height agreement between views) so the modeller can trust it. It also makes portraits, building kits,
+streets and city atlases.
 
 ![turnaround: dark fantasy keeper](docs/examples/assetsmith-allison-night.jpg)
 
-![turnaround: commuter](docs/examples/assetsmith-commuter-02.jpg)
-
-**Portrait** (face planes, hair and expression at three angles):
-
-![portrait head study](docs/examples/assetsmith-allison-night-face.jpg)
-
-**Kit** (a modular building set: the assembled building plus every repeatable module and prop):
-
-![modular building kit](docs/examples/assetsmith-girgaon-kit.jpg)
-
-**Street** (a navigable street with depth, lighting and activity):
-
-![street study](docs/examples/assetsmith-street-02.jpg)
-
-**Atlas** (an illustrated city map guided by a supplied survey):
-
-<img src="docs/examples/assetsmith-mumbai-atlas.jpg" alt="illustrated city atlas" width="520">
-
-The brief behind the first turnaround (prompt shortened) and what registration measured:
+The brief behind this turnaround (prompt shortened) and what registration measured:
 
 ```json
 {
@@ -104,31 +123,19 @@ warnings: front/profile/back have less than 2.8% vertical clearance; confirm cen
 
 ### 3d-models workflow: review → export
 
-`model-studio views lamp.blend` renders a calibrated front / side / back plate of a real model at one scale (through
-`assetsmith-reference render`), the same layout as the turnarounds above, to lay beside the reference:
+`model-studio review` renders an orbit around a model and writes a report. `model-studio views` makes a calibrated
+front / side / back plate at one scale to lay beside the reference, and `--clay` drops the materials to judge the form
+alone. A one-handed sword on its first review, where it caught a real fault:
 
-![calibrated views of a model](docs/examples/model-studio-views.jpg)
-
-`model-studio review lamp.blend --views 8` renders an orbit around the subject and writes a report:
-
-![model-studio review](docs/examples/model-studio-review.jpg)
-
-`--clay` overrides materials to judge the form alone:
-
-![model-studio clay review](docs/examples/model-studio-review-clay.jpg)
+<img src="docs/examples/model-studio-review.jpg" alt="model-studio review of a sword" width="600">
 
 ```text
-$ model-studio review lamp.blend --views 8
-build/review/lamp/report.md  0 blocking, 6 warnings, 8 renders, lab unavailable
-
-# lamp review
-32,408 triangles in 63 objects; dimensions (m) 0.234 x 0.218 x 0.465. Quality Lab: unavailable.
+# spring_sword review
+20,848 triangles in 6 objects; dimensions (m) 0.166 x 0.060 x 1.068. Quality Lab: unavailable.
 ## Blocking
-- None.
+- blade: 10 zero-area triangles
 ## Warnings
-- Foot: no UV map
-- Fuel tank: no UV map
-...
+- lowest point is at z=-0.200 m; standing subjects and props usually rest on z=0
 ```
 
 `model-studio export` re-reads the GLB it wrote and refuses anything the target engine would reject:
