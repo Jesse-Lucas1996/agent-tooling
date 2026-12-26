@@ -30,6 +30,7 @@ Per-tool notes (install, config, gotchas) live in [`tools/`](tools/).
 | [`3d-models`](skills/3d-models/SKILL.md) | Modelling, rigging, reviewing or exporting characters, props, vehicles, buildings and sets: AssetSmith reference → original Blender geometry → reviewed, verified GLB → engine check |
 | [`sfx`](skills/sfx/SKILL.md) | Sound effects, foley, UI sounds, ambience and game sound sets, made locally and in batches |
 | [`acemusic`](skills/acemusic/SKILL.md) | "Make me a song", soundtracks, looping game music, lyrics, scores/MIDI, anything mixing music with Blender/GPU work |
+| [`gary`](skills/gary/SKILL.md) | Agent mail, team state, tasks, background jobs and spawning Claude, Codex or Antigravity workers |
 
 ## How it fits together
 
